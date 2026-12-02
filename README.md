@@ -147,14 +147,17 @@ Dans ce cas, le modèle devient infaisable si l'obligation de couverture ne peut
 - $\eta_{kzb}$ : efficacité spectrale du site $k$ vers la zone $z$ sur la bande $b$ (Mbps par MHz), décroissante linéairement avec la distance jusqu'à la portée de la bande :
   $\eta_{kzb} = \eta^{\max}_b\left(1 - (1-\varepsilon)\,\dfrac{d_{kz}}{r_b}\right)$, où $\varepsilon$ est la fraction de $\eta^{\max}_b$ restante au bord
 - $\pi_{kb} = \pi_k \cdot \kappa_b$ : coût du MHz de la bande $b$ au site $k$ par période, avec $\pi_k$ le prix de base du site (colonne `prix_mhz`) et $\kappa_b$ le coefficient de la bande (colonne `coef_prix`)
-- $W_b$ : largeur totale disponible dans la bande $b$ (MHz), $w^{\max}_b$ : largeur maximale par site dans la bande $b$
+- $W_{bt}$ : largeur totale disponible dans la bande $b$ à la période $t$ (MHz). Elle peut croître dans le temps (licences acquises progressivement) : fichier optionnel `spectrum.csv`, sinon la valeur constante `largeur_totale` de `bands.csv`
+- $w^{\max}_b$ : largeur maximale par site dans la bande $b$
 - $M$ : pénalité (grande) par Mbps non servi
+- $\gamma \in [0,1]$ : part maximale de demande non servie tolérée dans chaque zone (service minimum garanti ; $\gamma = 1$ désactive la contrainte)
+- $F \ge 0$ : poids de l'équité, pénalité sur la pire part non servie ($F = 0$ désactive le terme)
 
 **Arcs admissibles :** $(k, z, b, t)$ existe si $k \in K_t$, $z \in Z_t$, $a_{kz} = 1$ et $d_{kz} \le r_b$.
 
 **Données des bandes** (`data/bands.csv`) :
 
-| Bande | $W_b$ (MHz) | $w^{\max}_b$ (MHz) | $\eta^{\max}_b$ (Mbps/MHz) | $\theta_b$ | $\kappa_b$ |
+| Bande | $W_b$ (MHz, défaut) | $w^{\max}_b$ (MHz) | $\eta^{\max}_b$ (Mbps/MHz) | $\theta_b$ | $\kappa_b$ |
 |---|---|---|---|---|---|
 | B700 | 30 | 10 | 1,5 | 1,0 | 1,5 |
 | B1800 | 60 | 30 | 3,0 | 0,6 | 1,0 |
@@ -167,6 +170,9 @@ Dans ce cas, le modèle devient infaisable si l'obligation de couverture ne peut
 | $\delta_t$ | 0,003 / 0,004 / 0,005 Mbps par habitant (demande moyenne à l'heure de pointe) |
 | $\varepsilon$ | 0,3 |
 | $M$ | $10^5$ par Mbps |
+| $\gamma$ | 1 (désactivé) |
+| $F$ | 0 (désactivé) |
+| $W_{bt}$ (`spectrum.csv`) | B700 : 30 / 30 / 30, B1800 : 60 / 60 / 60, B3500 : 80 / 100 / 120 MHz |
 
 $M$ doit dépasser le coût maximal de service d'un Mbps ($\max_{k,b} \pi_{kb} / \min \eta$), sinon le modèle préfère ne pas servir la demande.
 
@@ -174,10 +180,11 @@ $M$ doit dépasser le coût maximal de service d'un Mbps ($\max_{k,b} \pi_{kb} /
 - $w_{kbt} \ge 0$ : largeur de la bande $b$ allouée au site $k$
 - $x_{kzbt} \ge 0$ : trafic servi à la zone $z$ par le site $k$ sur la bande $b$ (seulement sur les arcs admissibles)
 - $s_{zt} \ge 0$ : demande non servie de la zone $z$
+- $\varphi_t \in [0,1]$ : pire part de demande non servie parmi les zones à la période $t$
 
 **Modèle**
 
-$$\min \;\; \sum_{k,b,t} \pi_{kb}\, w_{kbt} + M \sum_{z,t} s_{zt}$$
+$$\min \;\; \sum_{k,b,t} \pi_{kb}\, w_{kbt} + M \sum_{z,t} s_{zt} + F \sum_{t} \varphi_t$$
 
 $$\text{s.c.} \quad \sum_{k,b} x_{kzbt} + s_{zt} = d_{zt} \quad \forall z \in Z_t, t \qquad \text{(demande)}$$
 
@@ -185,15 +192,32 @@ $$\sum_{z} \frac{x_{kzbt}}{\eta_{kzb}} \le w_{kbt} \quad \forall k \in K_t, b, t
 
 $$w_{kbt} \le w^{\max}_b \quad \forall k, b, t \qquad \text{(limite par site)}$$
 
-$$\sum_{k} w_{kbt} \le W_b \quad \forall b, t \qquad \text{(largeur de chaque bande)}$$
+$$\sum_{k} w_{kbt} \le W_{bt} \quad \forall b, t \qquad \text{(largeur de chaque bande)}$$
 
-$$w_{kbt},\, x_{kzbt},\, s_{zt} \ge 0$$
+$$s_{zt} \le \varphi_t\, d_{zt} \quad \forall z \in Z_t, t \qquad \text{(équité : } \varphi_t \text{ majore la part non servie de chaque zone)}$$
+
+$$s_{zt} \le \gamma\, d_{zt} \quad \forall z \in Z_t, t \qquad \text{(service minimum garanti)}$$
+
+$$w_{kbt},\, x_{kzbt},\, s_{zt} \ge 0, \qquad 0 \le \varphi_t \le 1$$
+
+**Équité (min-max linéarisé) :** sans le terme $F$, le modèle minimise seulement le trafic perdu total et peut sacrifier entièrement une zone mal placée (par exemple hors de portée de la bande 3500). $\varphi_t$ est un majorant de toutes les parts non servies $s_{zt}/d_{zt}$ ; en le pénalisant, on minimise la pire de ces parts, ce qui reste linéaire car $d_{zt}$ est une donnée. La contrainte $\gamma$ est la version stricte : si le réseau ne peut pas garantir $1-\gamma$ de la demande partout, le modèle est infaisable.
 
 **Pourquoi c'est un PL pur :** aucune variable entière. Les décisions discrètes (quels sites existent, quelles zones sont couvertes) viennent de M1 et entrent ici comme des données. C'est un problème d'allocation de ressources multi-produits, avec ses propres variables et ses propres contraintes.
 
-**Résultat utile pour le rapport :** le dual de la contrainte $\sum_k w_{kbt} \le W_b$ donne, pour chaque bande et chaque période, le prix fantôme d'un MHz supplémentaire (`constr.Pi` dans gurobipy). Il indique quelle bande il serait le plus rentable d'acheter.
+**Résultat utile pour le rapport :** le dual de la contrainte $\sum_k w_{kbt} \le W_{bt}$ donne, pour chaque bande et chaque période, le prix fantôme d'un MHz supplémentaire (`constr.Pi` dans gurobipy). Il indique quelle bande il serait le plus rentable d'acheter.
 
 **Résultat sur les données actuelles :** la bande 3500 (la moins chère par Mbps) est remplie en premier, puis la 1800 ; la 700, chère, ne sert que quand les autres sont pleines ou trop courtes. À la période 3, les bandes 1800 et 3500 sont saturées (prix fantômes ≈ 4 700 et 6 500 par MHz) et 6,1 Mbps sur 385 ne sont pas servis.
+
+**Effet de l'équité (demande +30 % à la période 3, $\delta_3 = 0{,}0065$) :**
+
+| Réglage | Non servi total | Pire zone |
+|---|---|---|
+| Coût minimal ($F = 0$, $\gamma = 1$) | 108,0 Mbps | 88 % (Z8) |
+| $F = 10^7$ | 116,7 Mbps | 30 % |
+| $\gamma = 0{,}4$ | 114,4 Mbps | 40 % |
+| $\gamma = 0{,}2$ | infaisable | |
+
+L'équité coûte environ 9 Mbps de trafic perdu en plus, mais aucune zone ne perd plus de 30 % de sa demande au lieu de 88 %.
 
 **Sortie transmise :** la charge de chaque site, $L_{kt} = \sum_{z,b} x_{kzbt}$.
 
@@ -293,6 +317,7 @@ zones.csv        id, name, lat, lon, population
 links.csv        origine, destination, capacite, capacite_amelioration, cout_unitaire, cout_amelioration
 budget.xlsx      period, budget
 bands.csv        id, frequence_mhz, largeur_totale, largeur_max_site, eta_max, portee_rel, coef_prix
+spectrum.csv     bande, period, largeur_totale   (optionnel : largeur de chaque bande par période)
 scenarios.json   surcharges de paramètres nommées
 ```
 
@@ -306,6 +331,7 @@ Correspondance colonnes / paramètres du modèle :
 | `zones.csv` | `population` | $p_z$ |
 | `budget.xlsx` | `budget` | $B_t$ |
 | `bands.csv` | `largeur_totale`, `largeur_max_site`, `eta_max`, `portee_rel`, `coef_prix` | $W_b$, $w^{\max}_b$, $\eta^{\max}_b$, $\theta_b$, $\kappa_b$ (M2) |
+| `spectrum.csv` | `largeur_totale` | $W_{bt}$ (M2, remplace $W_b$) |
 
 Les sites n'ont pas de colonne de capacité : la capacité radio d'un site est limitée dans M2 par la largeur maximale $w^{\max}_b$ de chaque bande (`bands.csv`).
 

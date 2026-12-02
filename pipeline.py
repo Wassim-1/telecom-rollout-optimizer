@@ -15,8 +15,11 @@ def load_data(folder: Path = DATA_DIR) -> dict:
     zones = pd.read_csv(folder / "zones.csv").set_index("id")
     budget = pd.read_excel(folder / "budget.xlsx").set_index("period")["budget"]
     bands = pd.read_csv(folder / "bands.csv").set_index("id")
+    # Optionnel : largeur de chaque bande par période (sinon largeur_totale constante)
+    spectrum_file = folder / "spectrum.csv"
+    spectrum = pd.read_csv(spectrum_file) if spectrum_file.exists() else None
     return {"sites": sites, "zones": zones, "budget": budget, "bands": bands,
-            "dist": distance_matrix(sites, zones)}
+            "spectrum": spectrum, "dist": distance_matrix(sites, zones)}
 
 
 def run(params: dict | None = None, data: dict | None = None) -> dict:
@@ -40,13 +43,13 @@ if __name__ == "__main__":
     print(f"\nM2 [{r2['status']}]")
     if r2["status"] == "OPTIMAL":
         print(f"  coût spectre = {r2['spectrum_cost']:,.0f}")
-        W = load_data()["bands"]["largeur_totale"]
         for t in r2["periods"]:
             loads = {k: round(L, 1) for (k, tt), L in r2["load"].items() if tt == t}
             print(f"  t={t}: demande {r2['total_demand'][t]:.1f} Mbps, "
-                  f"non servie {r2['total_unserved'][t]:.1f}, charge (Mbps) {loads}")
+                  f"non servie {r2['total_unserved'][t]:.1f} "
+                  f"(pire zone {r2['worst_unserved_share'][t]:.0%}), charge (Mbps) {loads}")
             for b in r2["bands"]:
                 per_site = {k: round(w, 1) for (k, bb, tt), w in r2["band"].items()
                             if bb == b and tt == t and w > 1e-6}
-                print(f"        {b}: {r2['spectrum_used'][b, t]:.1f}/{W[b]} MHz "
+                print(f"        {b}: {r2['spectrum_used'][b, t]:.1f}/{r2['spectrum_available'][b, t]} MHz "
                       f"{per_site}  prix fantôme {r2['mhz_shadow_price'][b, t]:,.0f}")
