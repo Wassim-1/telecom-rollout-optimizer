@@ -1,9 +1,7 @@
 enonce.pdf
-results.sol
-test.ipynb
-test.py
 .vscode
 gurobivenv
-licensetools14.0.0_linux64.tar.gz
-licensetools14.0.0_linux64
-test_2.ipynb
+licensing
+tests
+data
+
