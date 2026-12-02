@@ -7,3 +7,4 @@ gurobivenv
 licensetools14.0.0_linux64.tar.gz
 licensetools14.0.0_linux64
 test_2.ipynb
+.venv/
