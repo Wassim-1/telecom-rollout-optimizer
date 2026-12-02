@@ -254,7 +254,7 @@ La chaîne est séquentielle, et chaque transmission est un simple objet Python 
 Les données sont un mélange d'ancrages réels et de valeurs synthétiques :
 
 - **Réel :** coordonnées de villes ou de quartiers (OpenStreetMap), population par gouvernorat (INS) pour pondérer les zones.
-- **Synthétique :** coûts par site, capacités, efficacités spectrales, demande par habitant, générés par un script avec graine fixe (`generate_data.py`) pour la reproductibilité. Les coûts utilisent un coût de base multiplié par un facteur propre au site (terrain, loyer, accès).
+- **Synthétique :** coûts par site, capacités, efficacités spectrales, demande par habitant, générés par un script avec graine fixe (`generate_data.py`) pour la reproductibilité+possibilité d'importer vos fichiers de données. Les coûts utilisent un coût de base multiplié par un facteur propre au site (terrain, loyer, accès).
 - **Hypothèses :** chaque valeur est listée dans `assumptions.md` avec la manière dont elle a été estimée.
 
 Fichiers par instance :
@@ -300,18 +300,8 @@ Pour chaque scénario, l'application stocke les KPI et les affiche côte à côt
 
 ---
 
-## 9. Correspondance avec les critères d'évaluation
 
-| Critère | Poids | Comment le projet y répond |
-|---|---|---|
-| Modélisation et complexité | 30 % | quatre formulations complètes couvrant PL, PLNE et PLM, avec multi-périodes, budgets, obligation de couverture, capacités, coûts propres à chaque site |
-| Cohérence et interconnexion | 20 % | un seul domaine, un pipeline séquentiel où les sorties de chaque module deviennent les entrées du suivant |
-| Interface et expérience utilisateur | 25 % | application Streamlit avec import de fichiers, paramètres saisis, carte interactive, graphiques, cartes KPI, export |
-| Scénarios et analyse | 25 % | huit scénarios possibles, comparaison côte à côte, analyse rédigée |
-
----
-
-## 10. Arborescence du projet
+## 9. Arborescence du projet
 
 ```
 telecom-or-suite/
@@ -336,26 +326,7 @@ telecom-or-suite/
 
 ---
 
-## 11. Plan de travail (environ 24 heures-personnes, 7 personnes)
-
-| Tâche | h |
-|---|---|
-| Accord sur les signatures, colonnes, formats de sortie | 0,5 |
-| Générateur de données et loader | 2 |
-| M1 : localisation | 2,5 |
-| M2 : spectre | 2 |
-| M3 : backhaul | 3 |
-| M4 : reroutage | 2 |
-| Pipeline, scénarios, KPI | 2,5 |
-| Interface, carte, graphiques | 4 |
-| Rapport | 4 |
-| Intégration, bugs, README | 1,5 |
-
-**Ordre :** faire tourner la chaîne sur `small/` en ligne de commande d'abord, construire l'interface sur de fausses sorties en parallèle, puis passer à `main/`, puis captures d'écran et rapport.
-
----
-
-## 12. Limites et perspectives
+## 10. Limites et perspectives
 
 - Petites instances uniquement, volontairement, pour que chaque résolution se termine en quelques secondes.
 - Rayon de couverture unique et couverture binaire : pas de modèle de propagation ni d'interférences.
