@@ -1,0 +1,43 @@
+{
+  "base": {
+    "description": "Données et paramètres par défaut"
+  },
+  "demande_+30%": {
+    "description": "Demande par habitant multipliée par 1,3",
+    "delta_factor": 1.3
+  },
+  "demande_+30%_equite": {
+    "description": "Demande +30 % avec pénalité d'équité entre zones",
+    "delta_factor": 1.3,
+    "m2": {"fairness_weight": 1e7}
+  },
+  "demande_+30%_service_min_60%": {
+    "description": "Demande +30 % et chaque zone doit recevoir au moins 60 % de sa demande",
+    "delta_factor": 1.3,
+    "m2": {"max_unserved_share": 0.4}
+  },
+  "spectre_-20%": {
+    "description": "Largeur de toutes les bandes réduite de 20 %",
+    "multiply": {"bands.largeur_totale": 0.8, "spectrum.largeur_totale": 0.8}
+  },
+  "sans_bande_3500": {
+    "description": "La bande 3500 MHz n'est pas attribuée à l'opérateur",
+    "drop_bands": ["B3500"]
+  },
+  "prix_spectre_+25%": {
+    "description": "Prix du MHz multiplié par 1,25 sur tous les sites",
+    "multiply": {"sites.prix_mhz": 1.25}
+  },
+  "panne_site_S4": {
+    "description": "Le site S4 n'est plus constructible : M1 replanifie, M2 réalloue",
+    "remove_sites": ["S4"]
+  },
+  "revenu_faible": {
+    "description": "Revenu annuel par habitant de 80 au lieu de 120",
+    "m1": {"rho": 80}
+  },
+  "budget_-20%": {
+    "description": "Budgets annuels de construction réduits de 20 %",
+    "multiply": {"budget": 0.8}
+  }
+}

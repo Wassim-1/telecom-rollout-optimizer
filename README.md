@@ -379,6 +379,41 @@ Un scénario est un dictionnaire de surcharges appliquées à une copie des donn
 
 Pour chaque scénario, l'application stocke les KPI et les affiche côte à côte (tableau et graphiques en barres), avec les cartes correspondantes. Le rapport analyse pourquoi les solutions changent : quels sites sont construits plus tôt quand $\rho$ augmente, quelles zones sont abandonnées quand l'obligation est faible, quels liens saturent quand la demande monte.
 
+### 8.1 Mise en œuvre (`scenarios.py`)
+
+Les scénarios sont définis dans `data/scenarios.json`. Clés possibles (toutes optionnelles) :
+
+| Clé | Effet | Exemple |
+|---|---|---|
+| `m1`, `m2` | surcharge des paramètres d'un module | `"m2": {"fairness_weight": 1e7}` |
+| `delta_factor` | multiplie la demande par habitant $\delta_t$ | `1.3` |
+| `multiply` | multiplie une colonne de données (`table.colonne`) ou le budget | `{"sites.prix_mhz": 1.25}`, `{"budget": 0.8}` |
+| `remove_sites` | retire des sites candidats (panne) | `["S4"]` |
+| `drop_bands` | retire des bandes de fréquences | `["B3500"]` |
+
+```bash
+python scenarios.py     # tableau comparatif + sensibilité au spectre, écrits dans results/scenarios.xlsx
+```
+
+En Python : `table, details = scenarios.run_scenarios()` (une ligne de KPI par scénario) et `scenarios.spectrum_sensitivity(factors)` (prix fantôme et trafic perdu en fonction de la largeur de spectre).
+
+### 8.2 Résultats sur les données actuelles (M1 + M2)
+
+| Scénario | M1 | Part servie | Pire zone | Coût spectre | Lecture |
+|---|---|---|---|---|---|
+| Base | S4 / S2 / S1 | 99,1 % | 9 % | 986 780 | bandes 1800 et 3500 saturées à $t=3$ |
+| Demande +30 % | idem | 87,3 % | 88 % | 1 125 054 | la zone Z8, hors de portée de la 3500, est sacrifiée |
+| Demande +30 % + équité | idem | 86,4 % | 30 % | 1 143 128 | ~9 Mbps perdus en plus, mais plus aucune zone abandonnée |
+| Demande +30 % + service min. 60 % | idem | 86,6 % | 40 % | 1 135 916 | contrainte stricte, entre les deux |
+| Spectre −20 % | idem | 89,8 % | 84 % | 901 207 | moins de spectre acheté, beaucoup plus de trafic perdu |
+| Sans bande 3500 | idem | 52,2 % | 100 % | 870 000 | la 3500 porte l'essentiel du trafic |
+| Prix du spectre +25 % | idem | 99,1 % | 9 % | 1 233 475 | même allocation, coût +25 % : la pénalité $M$ domine |
+| Revenu 80 au lieu de 120 | idem | 99,1 % | 9 % | 986 780 | profit M1 divisé par ~2, plan inchangé (obligation de licence) |
+| Panne du site S4 | infaisable | | | | sans S4, impossible d'atteindre 90 % de couverture |
+| Budget −20 % | infaisable | | | | un seul site par an ne suffit plus pour la couverture exigée |
+
+**Sensibilité au spectre (période 3, demande de base) :** tant que le spectre est inférieur à la dotation actuelle, chaque MHz retiré fait perdre environ 3,7 Mbps (prix fantômes de 100 000 à 200 000 par MHz). Au-delà de +10 %, le prix fantôme tombe à 0 et il reste 6,1 Mbps non servis : le goulot n'est plus la largeur des bandes mais la limite par site $w^{\max}_b$ du site S4. La solution est alors un site de plus (M1), pas plus de spectre.
+
 ---
 
 
@@ -391,7 +426,8 @@ telecom-or-suite/
 ├── app.py                  # application Streamlit, onglets
 ├── generate_data.py        # générateur avec graine + vérifications de faisabilité
 ├── loader.py               # lecteurs CSV / Excel / JSON + validation des colonnes
-├── pipeline.py             # prétraitement, M1 -> M2 -> M3 -> M4, scénarios, KPI
+├── pipeline.py             # chargement des données, M1 -> M2 -> M3 -> M4
+├── scenarios.py            # scénarios (data/scenarios.json), KPI comparés, sensibilité
 ├── modules/
 │   ├── geo.py              # distances haversine, matrice de couverture
 │   ├── m1_placement.py     # PLNE
