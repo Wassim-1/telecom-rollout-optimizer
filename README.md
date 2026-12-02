@@ -141,10 +141,22 @@ Dans ce cas, le modèle devient infaisable si l'obligation de couverture ne peut
 
 **Paramètres**
 - $d_{zt}$ : demande de la zone $z$ (en Mbps) $= p_z \cdot \delta_t$, avec $\delta_t$ la demande par habitant à la période $t$ (croissante dans le temps)
-- $\eta_{kz}$ : efficacité spectrale entre le site $k$ et la zone $z$ (Mbps par MHz, décroissante avec la distance $d_{kz}$)
-- $\pi_k$ : coût du MHz au site $k$
+- $\eta_{kz}$ : efficacité spectrale entre le site $k$ et la zone $z$ (Mbps par MHz), décroissante linéairement avec la distance : $\eta_{kz} = \eta^{\max}\left(1 - (1-\varepsilon)\,\dfrac{d_{kz}}{R}\right)$, où $\varepsilon$ est la fraction de $\eta^{\max}$ restante au bord de la cellule
+- $\pi_k$ : coût du MHz au site $k$ par période (colonne `prix_mhz`)
 - $W$ : spectre total disponible (MHz), $w^{\max}$ : bande maximale par site
 - $M$ : pénalité (grande) par Mbps non servi
+
+**Valeurs par défaut** (modifiables dans `DEFAULT_PARAMS` de `modules/m2_spectrum.py`, puis dans l'interface) :
+
+| Paramètre | Valeur |
+|---|---|
+| $\delta_t$ | 0,003 / 0,004 / 0,005 Mbps par habitant (demande moyenne à l'heure de pointe) |
+| $W$ | 100 MHz |
+| $w^{\max}$ | 40 MHz |
+| $\eta^{\max}$, $\varepsilon$ | 5 Mbps/MHz, 0,3 |
+| $M$ | $10^5$ par Mbps |
+
+$M$ doit dépasser le coût maximal de service d'un Mbps ($\max_k \pi_k / \min \eta$), sinon le modèle préfère ne pas servir la demande.
 
 **Variables (toutes continues)**
 - $w_{kt} \ge 0$ : bande allouée au site $k$
@@ -260,7 +272,7 @@ Les données sont un mélange d'ancrages réels et de valeurs synthétiques :
 Fichiers par instance :
 
 ```
-sites.csv        id, name, lat, lon, prix_construction, prix_operation
+sites.csv        id, name, lat, lon, prix_construction, prix_operation, prix_mhz
 zones.csv        id, name, lat, lon, population
 links.csv        origine, destination, capacite, capacite_amelioration, cout_unitaire, cout_amelioration
 budget.xlsx      period, budget
@@ -273,6 +285,7 @@ Correspondance colonnes / paramètres du modèle :
 |---|---|---|
 | `sites.csv` | `prix_construction` | $f_k$ (coût de construction) |
 | `sites.csv` | `prix_operation` | $o_k$ (coût d'exploitation par période) |
+| `sites.csv` | `prix_mhz` | $\pi_k$ (coût du MHz par période, M2) |
 | `zones.csv` | `population` | $p_z$ |
 | `budget.xlsx` | `budget` | $B_t$ |
 
@@ -323,6 +336,7 @@ telecom-or-suite/
 ├── loader.py               # lecteurs CSV / Excel / JSON + validation des colonnes
 ├── pipeline.py             # prétraitement, M1 -> M2 -> M3 -> M4, scénarios, KPI
 ├── modules/
+│   ├── geo.py              # distances haversine, matrice de couverture
 │   ├── m1_placement.py     # PLNE
 │   ├── m2_spectrum.py      # PL
 │   ├── m3_backhaul.py      # PLM
@@ -334,6 +348,19 @@ telecom-or-suite/
 └── report/
     └── rapport.pdf
 ```
+
+### État actuel et exécution
+
+Faits : `modules/geo.py`, `modules/m1_placement.py`, `modules/m2_spectrum.py` et un `pipeline.py` minimal (chargement des données de `data/`, puis M1 -> M2).
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows (Linux/macOS : source .venv/bin/activate)
+pip install gurobipy pandas numpy openpyxl
+python pipeline.py
+```
+
+Chaque module s'appelle aussi seul : `m1_placement.solve(params, data)` puis `m2_spectrum.solve(params, data, resultat_m1)`, où `data = pipeline.load_data()`. Les paramètres absents prennent les valeurs de `DEFAULT_PARAMS`.
 
 ---
 
