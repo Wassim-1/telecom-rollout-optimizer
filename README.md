@@ -63,7 +63,7 @@ Chaque module est une fonction pure : `solve(params, data) -> results`. Aucun co
 
 ## 3. Hypothèses de modélisation
 
-- **Un seul fournisseur, une seule technologie, un déploiement court** : tous les sites ont le **même rayon de couverture** $R$ (en km), saisi par l'utilisateur. Les sites diffèrent par leurs coûts et leurs capacités, pas par leur portée.
+- **Un seul fournisseur, une seule technologie, un déploiement court** : tous les sites ont le **même rayon de couverture** $R$ (en km), saisi par l'utilisateur. Les sites diffèrent par leurs coûts, pas par leur portée.
 - **Coûts propres à chaque site** : le coût de construction $f_k$ dépend du terrain, du prix du terrain, de l'accès et du raccordement ; le coût d'exploitation $o_k$ dépend du loyer, de l'énergie et de la maintenance. Ce sont des hypothèses, documentées dans `assumptions.md`.
 - **Couverture binaire** : une zone est couverte ou non (pas de modèle de qualité de signal).
 - **Revenu forfaitaire** : $\rho$ identique pour tous les habitants, par période.
@@ -92,8 +92,8 @@ Changer $R$ dans l'interface recalcule la matrice, donc c'est un scénario facil
 - $K$ : sites candidats, $Z$ : zones, $T = \{1, \dots, T\}$ : périodes
 
 **Paramètres**
-- $f_k$ : coût fixe de construction du site $k$
-- $o_k$ : coût d'exploitation du site $k$ par période
+- $f_k$ : coût fixe de construction du site $k$ (colonne `prix_construction`)
+- $o_k$ : coût d'exploitation du site $k$ par période (colonne `prix_operation`)
 - $p_z$ : population de la zone $z$
 - $\rho$ : revenu annuel par personne couverte
 - $a_{kz} \in \{0,1\}$ : 1 si le site $k$ atteint la zone $z$ (calculé à partir de $R$)
@@ -131,7 +131,7 @@ $$\sum_{z,t} \rho\, p_z\, c_{zt} - \sum_{k,t} f_k\, b_{kt} - \sum_{k,t} o_k\, y_
 
 Dans ce cas, le modèle devient infaisable si l'obligation de couverture ne peut pas être remplie de façon rentable pour la valeur choisie de $\rho$, ce qui signifie que l'opérateur refuserait la licence.
 
-**Sortie transmise :** les sites ouverts par période ($y_{kt}$), les zones couvertes ($c_{zt}$) et les capacités des sites.
+**Sortie transmise :** les sites ouverts par période ($y_{kt}$), les zones couvertes ($c_{zt}$).
 
 ### 4.3 Module 2 : Allocation du spectre (PL)
 
@@ -254,18 +254,29 @@ La chaîne est séquentielle, et chaque transmission est un simple objet Python 
 Les données sont un mélange d'ancrages réels et de valeurs synthétiques :
 
 - **Réel :** coordonnées de villes ou de quartiers (OpenStreetMap), population par gouvernorat (INS) pour pondérer les zones.
-- **Synthétique :** coûts par site, capacités, efficacités spectrales, demande par habitant, générés par un script avec graine fixe (`generate_data.py`) pour la reproductibilité+possibilité d'importer vos fichiers de données. Les coûts utilisent un coût de base multiplié par un facteur propre au site (terrain, loyer, accès).
+- **Synthétique :** coûts par site, capacités des liens, efficacités spectrales, demande par habitant, générés par un script avec graine fixe (`generate_data.py`) pour la reproductibilité+possibilité d'importer vos fichiers de données. Les coûts utilisent un coût de base multiplié par un facteur propre au site (terrain, loyer, accès).
 - **Hypothèses :** chaque valeur est listée dans `assumptions.md` avec la manière dont elle a été estimée.
 
 Fichiers par instance :
 
 ```
-sites.csv        id, nom, lat, lon, cout_fixe, cout_expl, capacite
-zones.csv        id, nom, lat, lon, population
+sites.csv        id, name, lat, lon, prix_construction, prix_operation
+zones.csv        id, name, lat, lon, population
 links.csv        origine, destination, capacite, capacite_amelioration, cout_unitaire, cout_amelioration
-budget.xlsx      periode, budget
+budget.xlsx      period, budget
 scenarios.json   surcharges de paramètres nommées
 ```
+
+Correspondance colonnes / paramètres du modèle :
+
+| Fichier | Colonne | Paramètre |
+|---|---|---|
+| `sites.csv` | `prix_construction` | $f_k$ (coût de construction) |
+| `sites.csv` | `prix_operation` | $o_k$ (coût d'exploitation par période) |
+| `zones.csv` | `population` | $p_z$ |
+| `budget.xlsx` | `budget` | $B_t$ |
+
+Les sites n'ont pas de colonne de capacité : la capacité radio d'un site est limitée dans M2 par la bande maximale $w^{\max}$, saisie dans l'interface.
 
 Paramètres saisis dans l'interface : revenu annuel par personne $\rho$, rayon de couverture $R$, taux de couverture exigé $\alpha$, demande par habitant $\delta_t$.
 
