@@ -428,6 +428,8 @@ telecom-or-suite/
 ├── loader.py               # lecteurs CSV / Excel / JSON + validation des colonnes
 ├── pipeline.py             # chargement des données, M1 -> M2 -> M3 -> M4
 ├── scenarios.py            # scénarios (data/scenarios.json), KPI comparés, sensibilité
+├── tests/
+│   └── test_m2.py          # tests unitaires de M2 (solutions calculées à la main)
 ├── modules/
 │   ├── geo.py              # distances haversine, matrice de couverture
 │   ├── m1_placement.py     # PLNE
@@ -452,6 +454,14 @@ python -m venv .venv
 pip install gurobipy pandas numpy openpyxl
 python pipeline.py
 ```
+
+Tests (M2 sur des instances calculables à la main, puis non-régression sur `data/`) :
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+`tests/test_m2.py` vérifie notamment : la largeur allouée ($10 / 5 = 2$ MHz), le prix fantôme exact de $W$ ($5 \times 10^5 - 100 = 499\,900$), le choix de bande selon la portée et le prix, l'égalisation des parts non servies par le terme d'équité ($u = 1 - 2/8{,}667 = 0{,}769$), l'infaisabilité de $\gamma$ trop strict, et la cohérence des tables `to_frames`.
 
 Chaque module s'appelle aussi seul : `m1_placement.solve(params, data)` puis `m2_spectrum.solve(params, data, resultat_m1)`, où `data = pipeline.load_data()`. Les paramètres absents prennent les valeurs de `DEFAULT_PARAMS`.
 
