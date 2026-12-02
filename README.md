@@ -1,0 +1,364 @@
+# Réseau de télécommunications : suite intégrée d'aide à la décision pour le déploiement
+
+## 1. Idée centrale
+
+Un opérateur privé déploie un réseau mobile sur plusieurs années (par exemple 3 périodes d'un an). Trois décisions sont étroitement liées, et les résoudre séparément donne de mauvaises réponses :
+
+1. **Où et quand** construire les tours, sous des budgets annuels (un choix d'investissement discret).
+2. **Comment** partager le spectre radio entre les sites ouverts, puis acheminer le trafic à travers les liens de backhaul et décider quels liens améliorer.
+3. **Comment réagir** quand un lien tombe en panne : rerouter le trafic.
+
+Le projet construit une seule application où la sortie de chaque étape alimente la suivante. L'utilisateur charge des données (sites et zones sous forme de coordonnées), saisit quelques paramètres (revenu par personne, taux de couverture exigé, rayon de couverture), lance la chaîne, puis compare des scénarios grâce à des KPI, des graphiques et une carte interactive.
+
+### Un opérateur guidé par le profit
+
+L'opérateur est une entreprise privée : il maximise son profit.
+
+$$\text{profit} = \text{revenus} - \text{coûts de construction} - \text{coûts d'exploitation}$$
+
+- Chaque personne couverte paie un montant annuel estimé $\rho$ (saisi par l'utilisateur). Une zone $z$ de population $p_z$ rapporte donc $\rho\, p_z$ par période où elle est couverte, **quel que soit le nombre de sites qui l'atteignent** : une personne ne paie qu'une fois.
+- Comme chaque période de couverture rapporte de l'argent, construire tôt devient intéressant. Ce sont les budgets annuels qui limitent la vitesse du déploiement.
+- Une zone qui coûte plus cher à couvrir qu'elle ne rapporte peut être abandonnée, tant que l'obligation de licence est respectée.
+- **Obligation de licence :** couvrir au moins 90 % de la population à la fin de l'horizon (seulement à la dernière période, car au début le réseau n'existe pas encore).
+
+### Couverture des trois classes exigées par l'énoncé
+
+| Module | Problème | Classe | Variables |
+|---|---|---|---|
+| M1 | Localisation et phasage des sites | **PLNE** | binaires uniquement |
+| M2 | Allocation du spectre radio | **PL** | continues uniquement |
+| M3 | Capacité du backhaul avec améliorations de liens | **PLM** | flots continus + améliorations binaires |
+| M4 | Reroutage après panne (plus court chemin) | **PLNE** | binaires uniquement |
+
+Chaque classe vient d'un problème distinct : le PL (spectre) n'est pas le PLM (backhaul) avec des variables fixées, c'est un autre problème avec son propre objectif, ses propres variables et ses propres contraintes.
+
+---
+
+## 2. Architecture
+
+```
+ CSV / Excel / JSON  ──►  loader.py  ──►  DataFrames pandas
+                                              │
+                                              ▼
+                       ┌─────────────────────────────────────────┐
+                       │               pipeline.py               │
+                       │                                         │
+                       │  M1 sites ─► M2 spectre ─► M3 backhaul  │
+                       │  (PLNE)       (PL)          (PLM)       │
+                       │                              │          │
+                       │                         M4 reroutage    │
+                       │                            (PLNE)       │
+                       └─────────────────────────────────────────┘
+                                              │
+                       KPI + surcharges de scénarios (pipeline.py)
+                                              │
+                                              ▼
+                      app.py (Streamlit) ── cartes Folium, graphiques Plotly,
+                                            comparaison de scénarios, export Excel
+```
+
+Chaque module est une fonction pure : `solve(params, data) -> results`. Aucun code d'interface ni d'entrées/sorties fichier à l'intérieur. C'est ce qui rend les modules testables, enchaînables et remplaçables.
+
+---
+
+## 3. Hypothèses de modélisation
+
+- **Un seul fournisseur, une seule technologie, un déploiement court** : tous les sites ont le **même rayon de couverture** $R$ (en km), saisi par l'utilisateur. Les sites diffèrent par leurs coûts et leurs capacités, pas par leur portée.
+- **Coûts propres à chaque site** : le coût de construction $f_k$ dépend du terrain, du prix du terrain, de l'accès et du raccordement ; le coût d'exploitation $o_k$ dépend du loyer, de l'énergie et de la maintenance. Ce sont des hypothèses, documentées dans `assumptions.md`.
+- **Couverture binaire** : une zone est couverte ou non (pas de modèle de qualité de signal).
+- **Revenu forfaitaire** : $\rho$ identique pour tous les habitants, par période.
+- **Une période = un an**, donc $\rho$ est un revenu annuel par personne.
+- **Physique radio simplifiée** : pas d'interférences, efficacité spectrale fonction de la distance seulement.
+
+---
+
+## 4. Les modules
+
+### 4.1 Calcul de la matrice de couverture (prétraitement)
+
+Sites et zones sont donnés par leurs coordonnées (latitude, longitude). La distance entre un site $k$ et une zone $z$ se calcule avec la formule de haversine :
+
+$$d_{kz} = 2\,r \arcsin\sqrt{\sin^2\!\left(\frac{\varphi_z - \varphi_k}{2}\right) + \cos\varphi_k \cos\varphi_z \sin^2\!\left(\frac{\lambda_z - \lambda_k}{2}\right)}, \qquad r = 6371 \text{ km}$$
+
+$$a_{kz} = \begin{cases} 1 & \text{si } d_{kz} \le R \\ 0 & \text{sinon} \end{cases}$$
+
+Changer $R$ dans l'interface recalcule la matrice, donc c'est un scénario facile à lancer.
+
+### 4.2 Module 1 : Localisation et phasage des sites (PLNE)
+
+**Objectif :** choisir quels sites construire, et à quelle période, pour maximiser le profit sous les budgets annuels et l'obligation de couverture finale.
+
+**Ensembles**
+- $K$ : sites candidats, $Z$ : zones, $T = \{1, \dots, T\}$ : périodes
+
+**Paramètres**
+- $f_k$ : coût fixe de construction du site $k$
+- $o_k$ : coût d'exploitation du site $k$ par période
+- $p_z$ : population de la zone $z$
+- $\rho$ : revenu annuel par personne couverte
+- $a_{kz} \in \{0,1\}$ : 1 si le site $k$ atteint la zone $z$ (calculé à partir de $R$)
+- $B_t$ : budget de construction à la période $t$
+- $\alpha$ : part minimale de population couverte à la fin (par défaut 0,9)
+
+**Variables**
+- $b_{kt} \in \{0,1\}$ : 1 si le site $k$ est construit **exactement** à la période $t$ (l'événement)
+- $y_{kt} \in \{0,1\}$ : 1 si le site $k$ **existe** à la période $t$ (l'état)
+- $c_{zt} \in \{0,1\}$ : 1 si la zone $z$ est couverte à la période $t$
+
+**Modèle**
+
+$$\max \;\; \sum_{z,t} \rho\, p_z\, c_{zt} \;-\; \sum_{k,t} f_k\, b_{kt} \;-\; \sum_{k,t} o_k\, y_{kt}$$
+
+$$\text{s.c.} \quad y_{kt} = y_{k,t-1} + b_{kt} \quad \forall k, t, \qquad y_{k,0} = 0$$
+
+$$c_{zt} \le \sum_{k} a_{kz}\, y_{kt} \quad \forall z, t$$
+
+$$\sum_{k} f_k\, b_{kt} \le B_t \quad \forall t$$
+
+$$\sum_{z} p_z\, c_{zT} \ge \alpha \sum_{z} p_z$$
+
+$$y_{kt},\, b_{kt},\, c_{zt} \in \{0,1\}$$
+
+**Lecture des contraintes**
+- **Lien événement/état :** le site existe maintenant s'il existait avant ou s'il vient d'être construit. Comme $y$ est binaire, on ne peut pas construire deux fois le même site, et un site ne disparaît pas.
+- **Couverture :** une zone ne compte comme couverte que si au moins un site construit l'atteint. Le terme $a_{kz}\, y_{kt}$ vaut 1 seulement si le site atteint la zone **et** existe. Le revenu n'est compté qu'une fois par zone, même si plusieurs sites la couvrent.
+- **Budget :** le coût de construction des sites bâtis pendant la période $t$ ne dépasse pas $B_t$ (il utilise $b$, car on paie à la construction).
+- **Obligation de licence :** à la dernière période, au moins $\alpha$ de la population totale est couverte. Les périodes précédentes ne sont pas contraintes.
+
+**Contrainte optionnelle (rentabilité) :** pour garantir que le plan n'est pas déficitaire, on peut ajouter
+
+$$\sum_{z,t} \rho\, p_z\, c_{zt} - \sum_{k,t} f_k\, b_{kt} - \sum_{k,t} o_k\, y_{kt} \ge 0$$
+
+Dans ce cas, le modèle devient infaisable si l'obligation de couverture ne peut pas être remplie de façon rentable pour la valeur choisie de $\rho$, ce qui signifie que l'opérateur refuserait la licence.
+
+**Sortie transmise :** les sites ouverts par période ($y_{kt}$), les zones couvertes ($c_{zt}$) et les capacités des sites.
+
+### 4.3 Module 2 : Allocation du spectre (PL)
+
+**Objectif :** pour chaque période, répartir le spectre disponible entre les sites ouverts et décider quel site sert quelle zone couverte, au moindre coût de spectre.
+
+**Ensembles :** $K_t = \{k : y_{kt} = 1\}$ sites ouverts, $Z_t = \{z : c_{zt} = 1\}$ zones couvertes.
+
+**Paramètres**
+- $d_{zt}$ : demande de la zone $z$ (en Mbps) $= p_z \cdot \delta_t$, avec $\delta_t$ la demande par habitant à la période $t$ (croissante dans le temps)
+- $\eta_{kz}$ : efficacité spectrale entre le site $k$ et la zone $z$ (Mbps par MHz, décroissante avec la distance $d_{kz}$)
+- $\pi_k$ : coût du MHz au site $k$
+- $W$ : spectre total disponible (MHz), $w^{\max}$ : bande maximale par site
+- $M$ : pénalité (grande) par Mbps non servi
+
+**Variables (toutes continues)**
+- $w_{kt} \ge 0$ : bande allouée au site $k$
+- $x_{kzt} \ge 0$ : trafic servi à la zone $z$ par le site $k$ (défini seulement si $a_{kz} = 1$ et $k \in K_t$)
+- $s_{zt} \ge 0$ : demande non servie de la zone $z$
+
+**Modèle**
+
+$$\min \;\; \sum_{k,t} \pi_k\, w_{kt} + M \sum_{z,t} s_{zt}$$
+
+$$\text{s.c.} \quad \sum_{k} x_{kzt} + s_{zt} = d_{zt} \quad \forall z \in Z_t, t$$
+
+$$\sum_{z} \frac{x_{kzt}}{\eta_{kz}} \le w_{kt} \quad \forall k \in K_t, t$$
+
+$$\sum_{k} w_{kt} \le W \quad \forall t, \qquad w_{kt} \le w^{\max} \quad \forall k, t$$
+
+$$w_{kt},\, x_{kzt},\, s_{zt} \ge 0$$
+
+**Pourquoi c'est un PL pur :** aucune variable entière. Les décisions discrètes (quels sites existent, quelles zones sont couvertes) viennent de M1 et entrent ici comme des données. C'est un problème d'allocation de ressources, avec ses propres variables et ses propres contraintes.
+
+**Résultat utile pour le rapport :** le dual de la contrainte $\sum_k w_{kt} \le W$ donne le prix fantôme d'un MHz supplémentaire (`constr.Pi` dans gurobipy).
+
+**Sortie transmise :** la charge de chaque site, $L_{kt} = \sum_z x_{kzt}$.
+
+### 4.4 Module 3 : Capacité du backhaul avec améliorations de liens (PLM)
+
+**Objectif :** acheminer la charge de chaque site jusqu'au nœud cœur à travers les liens de backhaul au moindre coût, en décidant quels liens améliorer.
+
+**Ensembles et paramètres**
+- $N$ : nœuds (sites ouverts et nœud cœur $c$), $A$ : liens de backhaul
+- $L_{kt}$ : charge du site $k$ (issue de M2)
+- $C_{ij}$ : capacité de base du lien $(i,j)$, $\Delta C_{ij}$ : capacité ajoutée si le lien est amélioré
+- $q_{ij}$ : coût unitaire d'acheminement, $g_{ij}$ : coût fixe d'amélioration
+- $M$ : pénalité (grande) par Mbps perdu
+
+**Variables**
+- $x_{ijt} \ge 0$ : trafic sur le lien $(i,j)$ à la période $t$ (**continue**)
+- $u_{ij} \in \{0,1\}$ : 1 si le lien $(i,j)$ est amélioré (**binaire**)
+- $e_{kt} \ge 0$ : trafic du site $k$ perdu faute de capacité de backhaul
+
+**Modèle**
+
+$$\min \;\; \sum_{(i,j),t} q_{ij}\, x_{ijt} + \sum_{(i,j)} g_{ij}\, u_{ij} + M \sum_{k,t} e_{kt}$$
+
+$$\text{s.c.} \quad \sum_{j} x_{kjt} - \sum_{j} x_{jkt} = L_{kt} - e_{kt} \quad \forall k \ne c, t$$
+
+$$\sum_{j} x_{cjt} - \sum_{j} x_{jct} = -\sum_{k \ne c} \left(L_{kt} - e_{kt}\right) \quad \forall t$$
+
+$$x_{ijt} \le C_{ij} + \Delta C_{ij}\, u_{ij} \quad \forall (i,j), t$$
+
+$$x_{ijt},\, e_{kt} \ge 0, \qquad u_{ij} \in \{0,1\}$$
+
+**Pourquoi c'est un PLM :** les flots sont continus, mais la décision d'amélioration est binaire et liée à la capacité par la dernière contrainte. Ce module est mixte parce qu'il contient les deux types de variables.
+
+**Sortie transmise :** les charges des liens $x_{ijt}$, les taux d'utilisation $x_{ijt} / (C_{ij} + \Delta C_{ij} u_{ij})$, et la liste des liens critiques (utilisation au-dessus d'un seuil).
+
+### 4.5 Module 4 : Reroutage après panne (PLNE)
+
+**Objectif :** quand un lien tombe en panne, trouver le meilleur chemin de remplacement entre un nœud source $s$ et le nœud cœur $t$.
+
+**Variable**
+- $w_{ij} \in \{0,1\}$ : 1 si l'arc $(i,j)$ est sur le chemin retenu
+
+**Modèle**
+
+$$\min \;\; \sum_{(i,j) \in A} \text{coût}_{ij}\, w_{ij}$$
+
+$$\text{s.c.} \quad \sum_{j} w_{ij} - \sum_{j} w_{ji} = \begin{cases} 1 & i = s \\ -1 & i = t \\ 0 & \text{sinon} \end{cases}, \qquad w_{ij} = 0 \;\; \text{si } (i,j) \text{ est en panne}$$
+
+**Lien avec le reste :** les nœuds à protéger en priorité sont ceux dont les liens ont été signalés comme critiques par M3, et le coût d'un arc peut dépendre de sa charge.
+
+---
+
+## 5. Comment les modules sont liés
+
+| De | Vers | Ce qui est transmis |
+|---|---|---|
+| Données | Prétraitement | coordonnées des sites et des zones, rayon $R$ |
+| Prétraitement | M1 | matrice de couverture $a_{kz}$ |
+| M1 | M2 | sites ouverts $y_{kt}$, zones couvertes $c_{zt}$ |
+| M2 | M3 | charge de chaque site $L_{kt}$ |
+| M3 | M4 | liens critiques, charges, utilisation |
+| Tous | KPI | profit, population couverte par période, coûts, spectre utilisé, utilisation des liens, trafic perdu, écart MIP |
+
+La chaîne est séquentielle, et chaque transmission est un simple objet Python (dictionnaire ou DataFrame). Chaque module peut aussi être lancé seul dans l'interface.
+
+---
+
+## 6. Technologies et rôle de chacune
+
+| Technologie | Rôle |
+|---|---|
+| **Python** | tout le projet |
+| **gurobipy** | construit et résout les modèles (`addVars`, `quicksum`, `addConstrs`), limite de temps et rapport d'écart |
+| **pandas / openpyxl** | lecture des CSV et Excel, stockage des données et des résultats |
+| **numpy** | calcul des distances haversine et de la matrice de couverture |
+| **json** | définition des scénarios |
+| **Streamlit** | l'interface : barre latérale pour les paramètres, onglets par module, boutons « Résoudre », `st.session_state` pour conserver les résultats |
+| **Folium** (+ `streamlit-folium`) | carte interactive, centrée automatiquement sur les données avec `fit_bounds`, sites colorés par période d'ouverture, zones couvertes ou non |
+| **Plotly** | graphiques de KPI et comparaison de scénarios |
+| **Export Excel** | bouton de téléchargement des résultats |
+
+---
+
+## 7. Données
+
+Les données sont un mélange d'ancrages réels et de valeurs synthétiques :
+
+- **Réel :** coordonnées de villes ou de quartiers (OpenStreetMap), population par gouvernorat (INS) pour pondérer les zones.
+- **Synthétique :** coûts par site, capacités, efficacités spectrales, demande par habitant, générés par un script avec graine fixe (`generate_data.py`) pour la reproductibilité. Les coûts utilisent un coût de base multiplié par un facteur propre au site (terrain, loyer, accès).
+- **Hypothèses :** chaque valeur est listée dans `assumptions.md` avec la manière dont elle a été estimée.
+
+Fichiers par instance :
+
+```
+sites.csv        id, nom, lat, lon, cout_fixe, cout_expl, capacite
+zones.csv        id, nom, lat, lon, population
+links.csv        origine, destination, capacite, capacite_amelioration, cout_unitaire, cout_amelioration
+budget.xlsx      periode, budget
+scenarios.json   surcharges de paramètres nommées
+```
+
+Paramètres saisis dans l'interface : revenu annuel par personne $\rho$, rayon de couverture $R$, taux de couverture exigé $\alpha$, demande par habitant $\delta_t$.
+
+Les coordonnées étant de simples colonnes `lat` et `lon`, la carte fonctionne pour n'importe quel endroit du monde : elle se centre sur les points chargés.
+
+Deux instances : `small/` (5 sites, résoluble à la main pour valider Gurobi) et `main/` (environ 12 sites, 30 zones, 3 périodes).
+
+**Vérifications du générateur :**
+- Le budget cumulé permet d'atteindre la couverture exigée avec un ensemble de sites réalisable, sinon M1 est infaisable.
+- La valeur de $\rho$ est calibrée avec les coûts pour que le scénario de base soit rentable, sinon le solveur ne construit presque rien (ou perd de l'argent si l'obligation est active).
+- La capacité totale du backhaul permet d'écouler la charge.
+
+---
+
+## 8. Analyse de scénarios
+
+Un scénario est un dictionnaire de surcharges appliquées à une copie des données de base, puis la chaîne complète est relancée :
+
+| Scénario | Surcharge |
+|---|---|
+| Base | aucune |
+| Revenu faible / élevé | modifier $\rho$ |
+| Obligation de couverture | $\alpha$ = 0,8 / 0,9 / 0,95 |
+| Rayon de couverture | modifier $R$ |
+| Panne de site | retirer un site $k$ des candidats |
+| Hausse de la demande | multiplier $\delta_t$ par 1,3 |
+| Hausse des coûts | multiplier $q_{ij}$ ou $f_k$ par 1,25 |
+| Réduction du budget | réduire $B_t$ de 20 % |
+| Panne d'un lien | $w_{ij} = 0$ sur le lien, relancer M4 |
+
+Pour chaque scénario, l'application stocke les KPI et les affiche côte à côte (tableau et graphiques en barres), avec les cartes correspondantes. Le rapport analyse pourquoi les solutions changent : quels sites sont construits plus tôt quand $\rho$ augmente, quelles zones sont abandonnées quand l'obligation est faible, quels liens saturent quand la demande monte.
+
+---
+
+## 9. Correspondance avec les critères d'évaluation
+
+| Critère | Poids | Comment le projet y répond |
+|---|---|---|
+| Modélisation et complexité | 30 % | quatre formulations complètes couvrant PL, PLNE et PLM, avec multi-périodes, budgets, obligation de couverture, capacités, coûts propres à chaque site |
+| Cohérence et interconnexion | 20 % | un seul domaine, un pipeline séquentiel où les sorties de chaque module deviennent les entrées du suivant |
+| Interface et expérience utilisateur | 25 % | application Streamlit avec import de fichiers, paramètres saisis, carte interactive, graphiques, cartes KPI, export |
+| Scénarios et analyse | 25 % | huit scénarios possibles, comparaison côte à côte, analyse rédigée |
+
+---
+
+## 10. Arborescence du projet
+
+```
+telecom-or-suite/
+├── README.md
+├── requirements.txt
+├── app.py                  # application Streamlit, onglets
+├── generate_data.py        # générateur avec graine + vérifications de faisabilité
+├── loader.py               # lecteurs CSV / Excel / JSON + validation des colonnes
+├── pipeline.py             # prétraitement, M1 -> M2 -> M3 -> M4, scénarios, KPI
+├── modules/
+│   ├── m1_placement.py     # PLNE
+│   ├── m2_spectrum.py      # PL
+│   ├── m3_backhaul.py      # PLM
+│   └── m4_rerouting.py     # PLNE
+├── data/
+│   ├── small/
+│   ├── main/
+│   └── assumptions.md
+└── report/
+    └── rapport.pdf
+```
+
+---
+
+## 11. Plan de travail (environ 24 heures-personnes, 7 personnes)
+
+| Tâche | h |
+|---|---|
+| Accord sur les signatures, colonnes, formats de sortie | 0,5 |
+| Générateur de données et loader | 2 |
+| M1 : localisation | 2,5 |
+| M2 : spectre | 2 |
+| M3 : backhaul | 3 |
+| M4 : reroutage | 2 |
+| Pipeline, scénarios, KPI | 2,5 |
+| Interface, carte, graphiques | 4 |
+| Rapport | 4 |
+| Intégration, bugs, README | 1,5 |
+
+**Ordre :** faire tourner la chaîne sur `small/` en ligne de commande d'abord, construire l'interface sur de fausses sorties en parallèle, puis passer à `main/`, puis captures d'écran et rapport.
+
+---
+
+## 12. Limites et perspectives
+
+- Petites instances uniquement, volontairement, pour que chaque résolution se termine en quelques secondes.
+- Rayon de couverture unique et couverture binaire : pas de modèle de propagation ni d'interférences.
+- Coûts et revenus basés sur des hypothèses, pas sur des données d'opérateur.
+- Les modules sont enchaînés séquentiellement : M1 ne tient pas compte du coût de spectre ni de backhaul que les modules suivants rencontreront. Un modèle joint serait meilleur mais beaucoup plus difficile à résoudre.
+- Extensions possibles : revenu variable selon les zones, portées différentes par site, tournée de maintenance avec fenêtres de temps pour M4, méthode de décomposition ou heuristique pour des instances plus grandes.
