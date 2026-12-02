@@ -129,3 +129,87 @@ def solve(params: dict, data: dict, m1: dict) -> dict:
         # Prix fantôme : baisse du coût pour 1 MHz de plus dans la bande b (Pi <= 0 pour un min avec <=)
         "mhz_shadow_price": {(b, t): max(0.0, -total[b, t].Pi) for b in B for t in T},
     }
+
+
+# --------------------------------------------------------------------------------------
+# Restitution : tableaux prêts pour l'interface (graphiques, cartes), l'export et M3
+# --------------------------------------------------------------------------------------
+def to_frames(res: dict, data: dict) -> dict:
+    """Convertit le résultat de solve() en DataFrames pandas.
+
+    Renvoie un dictionnaire de tables (vide si le statut n'est pas OPTIMAL) :
+    - "site_load"   : site, period, lat, lon, load_mbps, mhz_total  -> entrée de M3 (L_kt)
+    - "band_alloc"  : site, bande, period, mhz, mhz_max, utilisation
+    - "zone_service": zone, period, lat, lon, population, demand_mbps, served_mbps,
+                      unserved_mbps, unserved_share
+    - "spectrum"    : bande, period, used_mhz, available_mhz, utilisation, shadow_price
+    - "flows"       : site, zone, bande, period, mbps
+    - "kpi"         : period, demand_mbps, unserved_mbps, served_share, worst_unserved_share,
+                      spectrum_mhz, spectrum_cost
+    """
+    import pandas as pd
+
+    if res.get("status") != "OPTIMAL":
+        return {}
+    sites, zones, bands = data["sites"], data["zones"], data["bands"]
+    T = res["periods"]
+
+    band_alloc = pd.DataFrame(
+        [(k, b, t, mhz) for (k, b, t), mhz in res["band"].items()],
+        columns=["site", "bande", "period", "mhz"])
+    band_alloc["mhz_max"] = band_alloc["bande"].map(bands["largeur_max_site"])
+    band_alloc["utilisation"] = band_alloc["mhz"] / band_alloc["mhz_max"]
+
+    site_load = pd.DataFrame(
+        [(k, t, L) for (k, t), L in res["load"].items()], columns=["site", "period", "load_mbps"])
+    mhz_total = band_alloc.groupby(["site", "period"], as_index=False)["mhz"].sum()
+    site_load = (site_load.merge(mhz_total.rename(columns={"mhz": "mhz_total"}), on=["site", "period"])
+                 .join(sites[["lat", "lon"]], on="site"))
+    site_load = site_load[["site", "period", "lat", "lon", "load_mbps", "mhz_total"]]
+
+    zone_service = pd.DataFrame(
+        [(z, t, d, res["unserved"].get((z, t), 0.0)) for (z, t), d in res["demand"].items()],
+        columns=["zone", "period", "demand_mbps", "unserved_mbps"])
+    zone_service["served_mbps"] = zone_service["demand_mbps"] - zone_service["unserved_mbps"]
+    zone_service["unserved_share"] = zone_service["unserved_mbps"] / zone_service["demand_mbps"]
+    zone_service = zone_service.join(zones[["lat", "lon", "population"]], on="zone")
+    zone_service = zone_service[["zone", "period", "lat", "lon", "population", "demand_mbps",
+                                 "served_mbps", "unserved_mbps", "unserved_share"]]
+
+    spectrum = pd.DataFrame(
+        [(b, t, res["spectrum_used"][b, t], res["spectrum_available"][b, t],
+          res["mhz_shadow_price"][b, t]) for b in res["bands"] for t in T],
+        columns=["bande", "period", "used_mhz", "available_mhz", "shadow_price"])
+    spectrum["utilisation"] = spectrum["used_mhz"] / spectrum["available_mhz"]
+
+    flows = pd.DataFrame(
+        [(k, z, b, t, v) for (k, z, b, t), v in res["flows"].items()],
+        columns=["site", "zone", "bande", "period", "mbps"])
+
+    cost_by_t = band_alloc.assign(
+        cost=band_alloc["mhz"] * band_alloc["site"].map(sites["prix_mhz"])
+        * band_alloc["bande"].map(bands["coef_prix"])).groupby("period")["cost"].sum()
+    kpi = pd.DataFrame({
+        "period": T,
+        "demand_mbps": [res["total_demand"][t] for t in T],
+        "unserved_mbps": [res["total_unserved"][t] for t in T],
+        "worst_unserved_share": [res["worst_unserved_share"][t] for t in T],
+        "spectrum_mhz": [sum(res["spectrum_used"][b, t] for b in res["bands"]) for t in T],
+        "spectrum_cost": [cost_by_t.get(t, 0.0) for t in T],
+    })
+    kpi.insert(3, "served_share", 1 - kpi["unserved_mbps"] / kpi["demand_mbps"])
+
+    return {"site_load": site_load, "band_alloc": band_alloc, "zone_service": zone_service,
+            "spectrum": spectrum, "flows": flows, "kpi": kpi}
+
+
+def export_excel(frames: dict, target) -> None:
+    """Écrit chaque table de to_frames() dans une feuille Excel.
+
+    target : chemin de fichier ou io.BytesIO (pour un bouton de téléchargement Streamlit).
+    """
+    import pandas as pd
+
+    with pd.ExcelWriter(target, engine="openpyxl") as xl:
+        for name, df in frames.items():
+            df.to_excel(xl, sheet_name=name, index=False)

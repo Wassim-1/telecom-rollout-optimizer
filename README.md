@@ -219,7 +219,20 @@ $$w_{kbt},\, x_{kzbt},\, s_{zt} \ge 0, \qquad 0 \le \varphi_t \le 1$$
 
 L'équité coûte environ 9 Mbps de trafic perdu en plus, mais aucune zone ne perd plus de 30 % de sa demande au lieu de 88 %.
 
-**Sortie transmise :** la charge de chaque site, $L_{kt} = \sum_{z,b} x_{kzbt}$.
+**Sortie transmise :** la charge de chaque site, $L_{kt} = \sum_{z,b} x_{kzbt}$, disponible sous deux formes :
+- `resultat["load"]` : dictionnaire `{(site, période): Mbps}` ;
+- `m2_spectrum.to_frames(resultat, data)["site_load"]` : DataFrame `site, period, lat, lon, load_mbps, mhz_total` (format conseillé pour M3).
+
+**Tables de restitution** (`to_frames`, pour l'interface et l'export Excel avec `export_excel`) :
+
+| Table | Colonnes | Usage |
+|---|---|---|
+| `site_load` | site, period, lat, lon, load_mbps, mhz_total | entrée de M3, carte des sites |
+| `band_alloc` | site, bande, period, mhz, mhz_max, utilisation | barres empilées par bande |
+| `zone_service` | zone, period, lat, lon, population, demand_mbps, served_mbps, unserved_mbps, unserved_share | carte des zones colorées par part non servie |
+| `spectrum` | bande, period, used_mhz, available_mhz, utilisation, shadow_price | saturation et prix fantôme par bande |
+| `flows` | site, zone, bande, period, mbps | lignes site → zone sur la carte |
+| `kpi` | period, demand_mbps, unserved_mbps, served_share, worst_unserved_share, spectrum_mhz, spectrum_cost | cartes KPI, comparaison de scénarios |
 
 ### 4.4 Module 3 : Capacité du backhaul avec améliorations de liens (PLM)
 
@@ -405,6 +418,14 @@ python pipeline.py
 ```
 
 Chaque module s'appelle aussi seul : `m1_placement.solve(params, data)` puis `m2_spectrum.solve(params, data, resultat_m1)`, où `data = pipeline.load_data()`. Les paramètres absents prennent les valeurs de `DEFAULT_PARAMS`.
+
+Pour l'interface et l'export de M2 :
+
+```python
+from modules import m2_spectrum
+tables = m2_spectrum.to_frames(res["m2"], data)        # dict de DataFrames ({} si non optimal)
+m2_spectrum.export_excel(tables, "resultats_m2.xlsx")  # ou un io.BytesIO pour st.download_button
+```
 
 ---
 
