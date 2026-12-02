@@ -1,88 +1,110 @@
-"""Module 2 : allocation du spectre radio (PL).
+"""Module 2 : allocation du spectre radio multi-bandes (PL).
 
-Pour chaque période, répartit le spectre entre les sites ouverts (issus de M1)
-et décide quel site sert quelle zone couverte, au moindre coût de spectre.
+Pour chaque période, répartit le spectre de chaque bande de fréquences entre
+les sites ouverts (issus de M1) et décide quel site sert quelle zone couverte,
+sur quelle bande, au moindre coût de spectre.
 Toutes les variables sont continues. Modèle complet : README, section 4.3.
+
+Les bandes (data/bands.csv) forment un problème multi-produits :
+- basse fréquence (700 MHz) : longue portée, faible efficacité, chère ;
+- haute fréquence (3500 MHz) : courte portée, forte efficacité, bon marché.
 """
 import gurobipy as gp
 from gurobipy import GRB
 
 DEFAULT_PARAMS = {
     "delta": [0.003, 0.004, 0.005],  # demande par habitant (Mbps) pour chaque période
-    "W": 100.0,                      # spectre total disponible (MHz)
-    "w_max": 40.0,                   # bande maximale par site (MHz)
-    "eta_max": 5.0,                  # efficacité spectrale au pied du site (Mbps/MHz)
-    "eta_edge": 0.3,                 # efficacité au bord de la cellule, en fraction de eta_max
+    "eta_edge": 0.3,                 # efficacité au bord de la portée d'une bande, en fraction de eta_max
     "penalty": 1e5,                  # M : pénalité par Mbps non servi
 }
 
 
-def efficiency(dist_km: float, radius_km: float, eta_max: float, eta_edge: float) -> float:
-    """eta_kz : décroît linéairement de eta_max (d = 0) à eta_edge * eta_max (d = R)."""
-    return eta_max * (1 - (1 - eta_edge) * dist_km / radius_km)
+def efficiency(dist_km: float, reach_km: float, eta_max: float, eta_edge: float) -> float:
+    """eta_kzb : décroît linéairement de eta_max (d = 0) à eta_edge * eta_max (d = portée)."""
+    return eta_max * (1 - (1 - eta_edge) * dist_km / reach_km)
 
 
 def solve(params: dict, data: dict, m1: dict) -> dict:
-    """data : {"sites", "zones", "dist"} ; m1 : résultat de m1_placement.solve."""
+    """data : {"sites", "zones", "bands", "dist"} ; m1 : résultat de m1_placement.solve."""
     p_ = {**DEFAULT_PARAMS, **params}
     if "open_sites" not in m1:
         return {"status": "NO_INPUT", "params": p_}
 
-    sites, zones, dist = data["sites"], data["zones"], data["dist"]
+    sites, zones, bands, dist = data["sites"], data["zones"], data["bands"], data["dist"]
     T = m1["periods"]
     a = m1["coverage"]
     R = m1["params"]["radius_km"]
-    pi, pop = sites["prix_mhz"], zones["population"]
+    pop = zones["population"]
+    B = list(bands.index)
+
+    if bands["portee_rel"].max() < 1.0:
+        raise ValueError("au moins une bande doit avoir portee_rel = 1, sinon des zones couvertes par M1 "
+                         "ne peuvent être servies par aucune bande")
 
     delta = p_["delta"]
     if len(delta) != len(T):
         raise ValueError(f"delta doit avoir {len(T)} valeurs (une par période), reçu {len(delta)}")
     delta = dict(zip(T, delta))
 
+    reach = {b: bands.at[b, "portee_rel"] * R for b in B}                       # portée de la bande (km)
+    price = {(k, b): sites.at[k, "prix_mhz"] * bands.at[b, "coef_prix"]          # pi_kb
+             for k in sites.index for b in B}
+    W = bands["largeur_totale"]
+    w_max = bands["largeur_max_site"]
+
     # Ensembles issus de M1 : K_t (sites ouverts), Z_t (zones couvertes)
     K_t, Z_t = m1["open_sites"], m1["covered_zones"]
-    KT = [(k, t) for t in T for k in K_t[t]]
+    KBT = [(k, b, t) for t in T for k in K_t[t] for b in B]
     ZT = [(z, t) for t in T for z in Z_t[t]]
-    arcs = [(k, z, t) for t in T for k in K_t[t] for z in Z_t[t] if a[k, z]]
-    eta = {(k, z): efficiency(dist.at[k, z], R, p_["eta_max"], p_["eta_edge"])
-           for (k, z, _) in arcs}
+    # Arc (k, z, b, t) : le site k ouvert peut servir la zone z couverte sur la bande b
+    arcs = [(k, z, b, t) for t in T for k in K_t[t] for z in Z_t[t] for b in B
+            if a[k, z] and dist.at[k, z] <= reach[b]]
+    eta = {(k, z, b): efficiency(dist.at[k, z], reach[b], bands.at[b, "eta_max"], p_["eta_edge"])
+           for (k, z, b, _) in arcs}
     demand = {(z, t): pop[z] * delta[t] for (z, t) in ZT}
 
     m = gp.Model("m2_spectrum")
     m.Params.OutputFlag = 0
 
-    w = m.addVars(KT, lb=0, ub=p_["w_max"], name="w")    # bande du site (w <= w_max)
-    x = m.addVars(arcs, lb=0, name="x")                   # trafic site -> zone
-    s = m.addVars(ZT, lb=0, name="s")                     # demande non servie
+    w = m.addVars(KBT, lb=0, name="w")     # bande b allouée au site k (MHz)
+    x = m.addVars(arcs, lb=0, name="x")    # trafic site -> zone sur la bande b (Mbps)
+    s = m.addVars(ZT, lb=0, name="s")      # demande non servie (Mbps)
 
-    spectrum_cost = gp.quicksum(pi[k] * w[k, t] for (k, t) in KT)
+    spectrum_cost = gp.quicksum(price[k, b] * w[k, b, t] for (k, b, t) in KBT)
     unserved = gp.quicksum(s[z, t] for (z, t) in ZT)
     m.setObjective(spectrum_cost + p_["penalty"] * unserved, GRB.MINIMIZE)
 
-    m.addConstrs((x.sum("*", z, t) + s[z, t] == demand[z, t] for (z, t) in ZT), name="demand")
-    m.addConstrs((gp.quicksum(x[k, z, t] / eta[k, z] for z in Z_t[t] if a[k, z]) <= w[k, t]
-                  for (k, t) in KT), name="band")
-    total = m.addConstrs((w.sum("*", t) <= p_["W"] for t in T), name="total_spectrum")
+    m.addConstrs((x.sum("*", z, "*", t) + s[z, t] == demand[z, t] for (z, t) in ZT), name="demand")
+    zones_of = {kbt: [] for kbt in KBT}          # zones servables par (k, b, t)
+    for (k, z, b, t) in arcs:
+        zones_of[k, b, t].append(z)
+    m.addConstrs((gp.quicksum(x[k, z, b, t] / eta[k, z, b] for z in zones_of[k, b, t]) <= w[k, b, t]
+                  for (k, b, t) in KBT), name="band")
+    m.addConstrs((w[k, b, t] <= w_max[b] for (k, b, t) in KBT), name="site_max")
+    total = m.addConstrs((w.sum("*", b, t) <= W[b] for b in B for t in T), name="total_spectrum")
 
     m.optimize()
     if m.Status != GRB.OPTIMAL:
         return {"status": str(m.Status), "params": p_}
 
-    load = {(k, t): sum(x[k, z, t].X for z in Z_t[t] if a[k, z]) for (k, t) in KT}
+    load = {(k, t): 0.0 for t in T for k in K_t[t]}
+    for (k, _, _, t), v in x.items():
+        load[k, t] += v.X
     return {
         "status": "OPTIMAL",
         "params": p_,
         "periods": T,
+        "bands": B,
         "cost": m.ObjVal,
         "spectrum_cost": spectrum_cost.getValue(),
-        "band": {kt: w[kt].X for kt in KT},                       # w_kt (MHz)
-        "load": load,                                              # L_kt (Mbps) -> M3
+        "band": {kbt: w[kbt].X for kbt in KBT},                    # w_kbt (MHz)
+        "load": load,                                               # L_kt (Mbps) -> M3
         "flows": {arc: x[arc].X for arc in arcs if x[arc].X > 1e-6},
         "demand": demand,
         "unserved": {zt: s[zt].X for zt in ZT if s[zt].X > 1e-6},
         "total_demand": {t: sum(demand[z, t] for z in Z_t[t]) for t in T},
         "total_unserved": {t: sum(s[z, t].X for z in Z_t[t]) for t in T},
-        "spectrum_used": {t: sum(w[k, t].X for k in K_t[t]) for t in T},
-        # Prix fantôme : baisse du coût pour 1 MHz de plus (Pi <= 0 pour un min avec <=)
-        "mhz_shadow_price": {t: max(0.0, -total[t].Pi) for t in T},
+        "spectrum_used": {(b, t): sum(w[k, b, t].X for k in K_t[t]) for b in B for t in T},
+        # Prix fantôme : baisse du coût pour 1 MHz de plus dans la bande b (Pi <= 0 pour un min avec <=)
+        "mhz_shadow_price": {(b, t): max(0.0, -total[b, t].Pi) for b in B for t in T},
     }

@@ -26,7 +26,7 @@ $$\text{profit} = \text{revenus} - \text{coûts de construction} - \text{coûts 
 | Module | Problème | Classe | Variables |
 |---|---|---|---|
 | M1 | Localisation et phasage des sites | **PLNE** | binaires uniquement |
-| M2 | Allocation du spectre radio | **PL** | continues uniquement |
+| M2 | Allocation du spectre radio multi-bandes | **PL** | continues uniquement |
 | M3 | Capacité du backhaul avec améliorations de liens | **PLM** | flots continus + améliorations binaires |
 | M4 | Reroutage après panne (plus court chemin) | **PLNE** | binaires uniquement |
 
@@ -133,53 +133,69 @@ Dans ce cas, le modèle devient infaisable si l'obligation de couverture ne peut
 
 **Sortie transmise :** les sites ouverts par période ($y_{kt}$), les zones couvertes ($c_{zt}$).
 
-### 4.3 Module 2 : Allocation du spectre (PL)
+### 4.3 Module 2 : Allocation du spectre multi-bandes (PL)
 
-**Objectif :** pour chaque période, répartir le spectre disponible entre les sites ouverts et décider quel site sert quelle zone couverte, au moindre coût de spectre.
+**Objectif :** pour chaque période, répartir le spectre de chaque bande de fréquences entre les sites ouverts, et décider quel site sert quelle zone couverte et sur quelle bande, au moindre coût de spectre.
 
-**Ensembles :** $K_t = \{k : y_{kt} = 1\}$ sites ouverts, $Z_t = \{z : c_{zt} = 1\}$ zones couvertes.
+**Pourquoi plusieurs bandes :** un opérateur dispose de plusieurs bandes aux propriétés opposées. Les basses fréquences (700 MHz) portent loin mais transportent peu de Mbps par MHz et coûtent cher ; les hautes fréquences (3500 MHz) transportent beaucoup mais seulement près du site, et coûtent moins cher. Chaque bande est un « produit » distinct : c'est un problème d'allocation multi-produits.
+
+**Ensembles :** $K_t = \{k : y_{kt} = 1\}$ sites ouverts, $Z_t = \{z : c_{zt} = 1\}$ zones couvertes, $B$ : bandes de fréquences (fichier `bands.csv`).
 
 **Paramètres**
 - $d_{zt}$ : demande de la zone $z$ (en Mbps) $= p_z \cdot \delta_t$, avec $\delta_t$ la demande par habitant à la période $t$ (croissante dans le temps)
-- $\eta_{kz}$ : efficacité spectrale entre le site $k$ et la zone $z$ (Mbps par MHz), décroissante linéairement avec la distance : $\eta_{kz} = \eta^{\max}\left(1 - (1-\varepsilon)\,\dfrac{d_{kz}}{R}\right)$, où $\varepsilon$ est la fraction de $\eta^{\max}$ restante au bord de la cellule
-- $\pi_k$ : coût du MHz au site $k$ par période (colonne `prix_mhz`)
-- $W$ : spectre total disponible (MHz), $w^{\max}$ : bande maximale par site
+- $r_b = \theta_b\, R$ : portée de la bande $b$ (km), avec $\theta_b \in (0,1]$ la portée relative (colonne `portee_rel`). Au moins une bande a $\theta_b = 1$, pour que toute zone couverte par M1 puisse être servie
+- $\eta_{kzb}$ : efficacité spectrale du site $k$ vers la zone $z$ sur la bande $b$ (Mbps par MHz), décroissante linéairement avec la distance jusqu'à la portée de la bande :
+  $\eta_{kzb} = \eta^{\max}_b\left(1 - (1-\varepsilon)\,\dfrac{d_{kz}}{r_b}\right)$, où $\varepsilon$ est la fraction de $\eta^{\max}_b$ restante au bord
+- $\pi_{kb} = \pi_k \cdot \kappa_b$ : coût du MHz de la bande $b$ au site $k$ par période, avec $\pi_k$ le prix de base du site (colonne `prix_mhz`) et $\kappa_b$ le coefficient de la bande (colonne `coef_prix`)
+- $W_b$ : largeur totale disponible dans la bande $b$ (MHz), $w^{\max}_b$ : largeur maximale par site dans la bande $b$
 - $M$ : pénalité (grande) par Mbps non servi
 
-**Valeurs par défaut** (modifiables dans `DEFAULT_PARAMS` de `modules/m2_spectrum.py`, puis dans l'interface) :
+**Arcs admissibles :** $(k, z, b, t)$ existe si $k \in K_t$, $z \in Z_t$, $a_{kz} = 1$ et $d_{kz} \le r_b$.
+
+**Données des bandes** (`data/bands.csv`) :
+
+| Bande | $W_b$ (MHz) | $w^{\max}_b$ (MHz) | $\eta^{\max}_b$ (Mbps/MHz) | $\theta_b$ | $\kappa_b$ |
+|---|---|---|---|---|---|
+| B700 | 30 | 10 | 1,5 | 1,0 | 1,5 |
+| B1800 | 60 | 30 | 3,0 | 0,6 | 1,0 |
+| B3500 | 120 | 60 | 6,0 | 0,3 | 0,4 |
+
+**Autres valeurs par défaut** (modifiables dans `DEFAULT_PARAMS` de `modules/m2_spectrum.py`, puis dans l'interface) :
 
 | Paramètre | Valeur |
 |---|---|
 | $\delta_t$ | 0,003 / 0,004 / 0,005 Mbps par habitant (demande moyenne à l'heure de pointe) |
-| $W$ | 100 MHz |
-| $w^{\max}$ | 40 MHz |
-| $\eta^{\max}$, $\varepsilon$ | 5 Mbps/MHz, 0,3 |
+| $\varepsilon$ | 0,3 |
 | $M$ | $10^5$ par Mbps |
 
-$M$ doit dépasser le coût maximal de service d'un Mbps ($\max_k \pi_k / \min \eta$), sinon le modèle préfère ne pas servir la demande.
+$M$ doit dépasser le coût maximal de service d'un Mbps ($\max_{k,b} \pi_{kb} / \min \eta$), sinon le modèle préfère ne pas servir la demande.
 
 **Variables (toutes continues)**
-- $w_{kt} \ge 0$ : bande allouée au site $k$
-- $x_{kzt} \ge 0$ : trafic servi à la zone $z$ par le site $k$ (défini seulement si $a_{kz} = 1$ et $k \in K_t$)
+- $w_{kbt} \ge 0$ : largeur de la bande $b$ allouée au site $k$
+- $x_{kzbt} \ge 0$ : trafic servi à la zone $z$ par le site $k$ sur la bande $b$ (seulement sur les arcs admissibles)
 - $s_{zt} \ge 0$ : demande non servie de la zone $z$
 
 **Modèle**
 
-$$\min \;\; \sum_{k,t} \pi_k\, w_{kt} + M \sum_{z,t} s_{zt}$$
+$$\min \;\; \sum_{k,b,t} \pi_{kb}\, w_{kbt} + M \sum_{z,t} s_{zt}$$
 
-$$\text{s.c.} \quad \sum_{k} x_{kzt} + s_{zt} = d_{zt} \quad \forall z \in Z_t, t$$
+$$\text{s.c.} \quad \sum_{k,b} x_{kzbt} + s_{zt} = d_{zt} \quad \forall z \in Z_t, t \qquad \text{(demande)}$$
 
-$$\sum_{z} \frac{x_{kzt}}{\eta_{kz}} \le w_{kt} \quad \forall k \in K_t, t$$
+$$\sum_{z} \frac{x_{kzbt}}{\eta_{kzb}} \le w_{kbt} \quad \forall k \in K_t, b, t \qquad \text{(spectre consommé)}$$
 
-$$\sum_{k} w_{kt} \le W \quad \forall t, \qquad w_{kt} \le w^{\max} \quad \forall k, t$$
+$$w_{kbt} \le w^{\max}_b \quad \forall k, b, t \qquad \text{(limite par site)}$$
 
-$$w_{kt},\, x_{kzt},\, s_{zt} \ge 0$$
+$$\sum_{k} w_{kbt} \le W_b \quad \forall b, t \qquad \text{(largeur de chaque bande)}$$
 
-**Pourquoi c'est un PL pur :** aucune variable entière. Les décisions discrètes (quels sites existent, quelles zones sont couvertes) viennent de M1 et entrent ici comme des données. C'est un problème d'allocation de ressources, avec ses propres variables et ses propres contraintes.
+$$w_{kbt},\, x_{kzbt},\, s_{zt} \ge 0$$
 
-**Résultat utile pour le rapport :** le dual de la contrainte $\sum_k w_{kt} \le W$ donne le prix fantôme d'un MHz supplémentaire (`constr.Pi` dans gurobipy).
+**Pourquoi c'est un PL pur :** aucune variable entière. Les décisions discrètes (quels sites existent, quelles zones sont couvertes) viennent de M1 et entrent ici comme des données. C'est un problème d'allocation de ressources multi-produits, avec ses propres variables et ses propres contraintes.
 
-**Sortie transmise :** la charge de chaque site, $L_{kt} = \sum_z x_{kzt}$.
+**Résultat utile pour le rapport :** le dual de la contrainte $\sum_k w_{kbt} \le W_b$ donne, pour chaque bande et chaque période, le prix fantôme d'un MHz supplémentaire (`constr.Pi` dans gurobipy). Il indique quelle bande il serait le plus rentable d'acheter.
+
+**Résultat sur les données actuelles :** la bande 3500 (la moins chère par Mbps) est remplie en premier, puis la 1800 ; la 700, chère, ne sert que quand les autres sont pleines ou trop courtes. À la période 3, les bandes 1800 et 3500 sont saturées (prix fantômes ≈ 4 700 et 6 500 par MHz) et 6,1 Mbps sur 385 ne sont pas servis.
+
+**Sortie transmise :** la charge de chaque site, $L_{kt} = \sum_{z,b} x_{kzbt}$.
 
 ### 4.4 Module 3 : Capacité du backhaul avec améliorations de liens (PLM)
 
@@ -276,6 +292,7 @@ sites.csv        id, name, lat, lon, prix_construction, prix_operation, prix_mhz
 zones.csv        id, name, lat, lon, population
 links.csv        origine, destination, capacite, capacite_amelioration, cout_unitaire, cout_amelioration
 budget.xlsx      period, budget
+bands.csv        id, frequence_mhz, largeur_totale, largeur_max_site, eta_max, portee_rel, coef_prix
 scenarios.json   surcharges de paramètres nommées
 ```
 
@@ -288,8 +305,9 @@ Correspondance colonnes / paramètres du modèle :
 | `sites.csv` | `prix_mhz` | $\pi_k$ (coût du MHz par période, M2) |
 | `zones.csv` | `population` | $p_z$ |
 | `budget.xlsx` | `budget` | $B_t$ |
+| `bands.csv` | `largeur_totale`, `largeur_max_site`, `eta_max`, `portee_rel`, `coef_prix` | $W_b$, $w^{\max}_b$, $\eta^{\max}_b$, $\theta_b$, $\kappa_b$ (M2) |
 
-Les sites n'ont pas de colonne de capacité : la capacité radio d'un site est limitée dans M2 par la bande maximale $w^{\max}$, saisie dans l'interface.
+Les sites n'ont pas de colonne de capacité : la capacité radio d'un site est limitée dans M2 par la largeur maximale $w^{\max}_b$ de chaque bande (`bands.csv`).
 
 Paramètres saisis dans l'interface : revenu annuel par personne $\rho$, rayon de couverture $R$, taux de couverture exigé $\alpha$, demande par habitant $\delta_t$.
 
