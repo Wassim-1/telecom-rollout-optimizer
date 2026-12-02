@@ -20,6 +20,7 @@ def load_data(sites_src="data/sites.csv", zones_src="data/zones.csv", budget_src
 
     _check(sites, "sites", "id")
     _check(zones, "zones", "id")
+    _check(budget, "budget", "period")
     if budget.index.name != "period":
         raise ValueError("budget: missing index column 'period'")
 
