@@ -1,0 +1,4 @@
+id,frequence_mhz,largeur_totale,largeur_max_site,eta_max,portee_rel,coef_prix
+B700,700,30,10,1.5,1.0,1.5
+B1800,1800,60,30,3.0,0.6,1.0
+B3500,3500,120,60,6.0,0.3,0.4
