@@ -4,4 +4,5 @@ gurobivenv
 licensing
 tests
 data
-
+__pycache__
+modules/__pycache__

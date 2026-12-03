@@ -1,5 +1,3 @@
-import numpy as np
-import pandas as pd
 import gurobipy as gp
 from gurobipy import GRB
 import utils
@@ -43,18 +41,22 @@ def solve(sites, zones, budget, params):          #parametre input: prix par hab
     final=period_ids[-1]
     covered_pop=gp.quicksum(population[zone] * is_covered[zone, final] for zone in zone_ids)
     total_pop=gp.quicksum(population[zone] for zone in zone_ids)
-    if m.SolCount:
-        return {
-            "status": "ok",
-            "gurobi_status": int(m.Status),
-            "profit": m.ObjVal,
-            "gap": m.MIPGap,
-            "is_open":    {(site, period): is_open[site, period].X    for site in site_ids for period in period_ids},
-            "is_built":   {(site, period): is_built[site, period].X   for site in site_ids for period in period_ids},
-            "is_covered": {(zone, period): is_covered[zone, period].X for zone in zone_ids for period in period_ids},
-            "coverage": covers,
-            "coverage_ratio": covered_pop.getValue() / total_pop.getValue()
-        }
-    else:
+    if not m.SolCount:
         return {"status": "no_solution", "gurobi_status": int(m.Status)}
+
+    covered_pop = {period: sum(population[zone] for zone in zone_ids
+                               if is_covered[zone, period].X > 0.5)
+                   for period in period_ids}
+    return {
+        "status": "ok",
+        "gurobi_status": int(m.Status),
+        "profit": m.ObjVal,
+        "gap": m.MIPGap,
+        "is_open":    {(s, p): is_open[s, p].X    for s in site_ids for p in period_ids},
+        "is_built":   {(s, p): is_built[s, p].X   for s in site_ids for p in period_ids},
+        "is_covered": {(z, p): is_covered[z, p].X for z in zone_ids for p in period_ids},
+        "coverage": covers,
+        "covered_pop": covered_pop,
+        "coverage_ratio": covered_pop[period_ids[-1]] / population.sum(),
+    }
     
