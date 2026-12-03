@@ -1,11 +1,8 @@
 enonce.pdf
-results.sol
-test.ipynb
-test.py
 .vscode
 gurobivenv
-licensetools14.0.0_linux64.tar.gz
-licensetools14.0.0_linux64
-test_2.ipynb
-output/
-__pycache__/
+licensing
+tests
+data
+__pycache__
+modules/__pycache__
