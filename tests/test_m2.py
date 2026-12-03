@@ -1,6 +1,6 @@
 """Tests de M2 sur des instances minuscules dont la solution se calcule à la main.
 
-Lancer depuis la racine du projet :  python -m unittest discover -s tests -v
+Lancer depuis la racine du projet :  python -m pytest   (ou python -m unittest discover -s tests -v)
 
 Toutes les instances : un seul site S, une seule période, rayon R = 5 km,
 eta_edge = 0.3, prix de base du site pi = 100 par MHz, pénalité M = 1e5.
@@ -156,8 +156,12 @@ class Pipeline(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        import loader
         import pipeline
-        cls.res = pipeline.run()
+        data, params = pipeline.load_data()
+        # Valeurs de référence calculées avec rho = 120 (la base de l'interface est 600)
+        cls.res = pipeline.run(loader.merge_params(params, {"m1": {"rho": 120.0}}), data,
+                               stages=("m1", "m2"))
 
     def test_m1_profit_unchanged(self):
         self.assertAlmostEqual(self.res["m1"]["profit"], 13_630_000, places=0)

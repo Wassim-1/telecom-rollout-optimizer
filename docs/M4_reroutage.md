@@ -114,9 +114,10 @@ res["apres"]["sites"], res["apres"]["links"], res["apres"]["kpi"], res["comparai
 `solve(params, data)` est une fonction pure (pas d'E/S), prête à être appelée
 depuis `pipeline.py` et l'interface Streamlit.
 
-Démo autonome : `python m4_plne.py` (tous les scénarios de
-`data/m4_scenarios.json`, export dans `output/m4_results.xlsx`). En attendant
-M2 et M3, la démo calcule des charges simples (zone → site le plus proche,
+Démo autonome : `python scripts/demo_m4.py` depuis la racine (tous les scénarios de
+`data/m4_scenarios.json`, export dans `results/m4_results.xlsx`). Dans la chaîne
+intégrée (`pipeline.run_m4`, onglet « M4 – Panne »), les charges viennent de M2 et
+l'utilisation / les améliorations de M3. La démo, elle, calcule des charges simples (zone → site le plus proche,
 $\delta = 0{,}01$ Mbps/hab.) et une utilisation en étoile (chaque site sur son
 lien direct vers le cœur).
 

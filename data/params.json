@@ -1,0 +1,8 @@
+{
+  "m1": {"rho": 600.0, "radius_km": 5.0, "min_cov": 0.9, "time_limit": 20},
+  "m2": {"delta": [0.003, 0.004, 0.005], "eta_edge": 0.3, "penalty": 100000, "max_unserved_share": 1.0, "fairness_weight": 0.0},
+  "m3": {"core": "CORE", "penalty": 1000000, "critical_threshold": 0.8},
+  "m4": {"failed_links": [], "failed_nodes": [], "penalty": 1000000, "beta": 1.0, "max_hops": null,
+         "critical_threshold": 0.8, "critical_priority": 2.0, "time_limit": 20},
+  "network": {"core": "CORE", "core_lat": null, "core_lon": null}
+}

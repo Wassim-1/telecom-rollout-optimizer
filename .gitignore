@@ -1,7 +1,24 @@
+# Documents et licences
 enonce.pdf
-.vscode
-gurobivenv
+gurobi.lic
+*.lic
 licensing
-tests
-__pycache__
-modules/__pycache__
+
+# Environnements virtuels
+.venv/
+venv/
+env/
+gurobivenv/
+
+# Éditeurs
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Sorties générées
+results/
+output/

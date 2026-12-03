@@ -2,8 +2,16 @@ import gurobipy as gp
 from gurobipy import GRB
 import pandas as pd
 
+DEFAULT_PARAMS = {
+    "core": "CORE",              # noeud coeur (destination de tout le trafic)
+    "penalty": 1e6,              # M : penalite par Mbps perdu
+    "critical_threshold": 0.8,   # seuil d'utilisation au-dela duquel un lien est critique
+}
+
 
 def solve(params, data):
+    # "periods" reste obligatoire (injecte par pipeline.run_m3)
+    params = {**DEFAULT_PARAMS, **params}
     links = data["links"]
     charges = data["loads"]
     sites_ouverts = data.get("open_sites")

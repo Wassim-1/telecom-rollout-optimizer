@@ -33,11 +33,23 @@
     "remove_sites": ["S4"]
   },
   "revenu_faible": {
-    "description": "Revenu annuel par habitant de 80 au lieu de 120",
-    "m1": {"rho": 80}
+    "description": "Revenu annuel par habitant réduit d'un tiers (×0,67 par rapport à la base)",
+    "scale": {"m1.rho": 0.67}
   },
   "budget_-20%": {
     "description": "Budgets annuels de construction réduits de 20 %",
     "multiply": {"budget": 0.8}
+  },
+  "cout_backhaul_+25%": {
+    "description": "Coûts d'acheminement et d'amélioration des liens multipliés par 1,25",
+    "multiply": {"links.cout_unitaire": 1.25, "links.cout_amelioration": 1.25}
+  },
+  "capacite_liens_-65%": {
+    "description": "Capacité de base des liens réduite de 65 % : M3 doit améliorer un lien",
+    "multiply": {"links.capacite": 0.35}
+  },
+  "panne_lien_S4_CORE": {
+    "description": "Coupure du lien S4–CORE (dernière période) : M4 reroute le trafic",
+    "m4": {"failed_links": [["S4", "CORE"]]}
   }
 }

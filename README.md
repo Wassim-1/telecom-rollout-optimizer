@@ -1,5 +1,23 @@
 # Réseau de télécommunications : suite intégrée d'aide à la décision pour le déploiement
 
+## Démarrage rapide
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate              # Windows (Linux/macOS : source .venv/bin/activate)
+pip install -r requirements.txt
+streamlit run app.py                 # interface (http://localhost:8501)
+python -m pytest                     # tests (≈ 40 s, dont l'interface sans navigateur)
+```
+
+En ligne de commande : `python pipeline.py` (chaîne M1 → M4 sur `data/`), `python scenarios.py`
+(tableau comparatif + sensibilité, écrit dans `results/scenarios.xlsx`), `python scripts/demo_m4.py`
+(démonstration autonome de M4 sur `data/m4_scenarios.json`).
+
+Gurobi : `pip install gurobipy` fournit une licence restreinte (2000 variables / contraintes), suffisante
+pour les données d'exemple. Pour de plus grandes instances, installez une licence académique (`gurobi.lic`,
+jamais versionnée).
+
 ## 1. Idée centrale
 
 Un opérateur privé déploie un réseau mobile sur plusieurs années (par exemple 3 périodes d'un an). Trois décisions sont étroitement liées, et les résoudre séparément donne de mauvaises réponses :
@@ -37,38 +55,66 @@ Chaque classe vient d'un problème distinct : le PL (spectre) n'est pas le PLM (
 ## 2. Architecture
 
 ```
- CSV / Excel / JSON  ──►  loader.py  ──►  DataFrames pandas
-                                              │
-                                              ▼
-                       ┌─────────────────────────────────────────┐
-                       │               pipeline.py               │
-                       │                                         │
-                       │  M1 sites ─► M2 spectre ─► M3 backhaul  │
-                       │  (PLNE)       (PL)          (PLM)       │
-                       │                              │          │
-                       │                         M4 reroutage    │
-                       │                            (PLNE)       │
-                       └─────────────────────────────────────────┘
-                                              │
-                       KPI + surcharges de scénarios (pipeline.py)
-                                              │
-                                              ▼
-                      app.py (Streamlit) ── cartes Folium, graphiques Plotly,
-                                            comparaison de scénarios, export Excel
+ CSV / Excel / JSON ──► loader.py ──► data = {sites, zones, budget, bands, spectrum, links, dist, network}
+   (data/ ou import)     validation          │                     params = params.json ⊕ DEFAULT_PARAMS
+                         en français         ▼
+                  ┌──────────────────── pipeline.py (seul adaptateur entre modules) ───────────────────┐
+                  │  run_m1 ──► open_sites, covered_zones, coverage ──► run_m2                          │
+                  │  run_m2 ──► load[(site, t)] (Mbps) ─────────────► run_m3 (+ open_sites, periods)    │
+                  │  run_m3 ──► liens (flot, utilisation), liens_ameliores ─► run_m4 (période choisie)   │
+                  │  run_m4 ──► solve_with_failure : avant / après / comparaison                        │
+                  │  is_ok() normalise les statuts ; chaque résultat porte une empreinte "_fp"          │
+                  └──────────────────────────────────────────────────────────────────────────────────┘
+                                 │                                   │
+                       scenarios.py (surcharges,           export.py (Excel : une feuille par table)
+                       KPI comparés, sensibilité)                    │
+                                 └──────────────┬────────────────────┘
+                                                ▼
+     app.py (page, état, onglets) ── tabs/ (data, m1, m2, m3, m4, scenarios, sidebar, common)
+                                  ── ui_maps.py (Folium) ── ui_charts.py (Plotly)
 ```
 
-Chaque module est une fonction pure : `solve(params, data) -> results`. Aucun code d'interface ni d'entrées/sorties fichier à l'intérieur. C'est ce qui rend les modules testables, enchaînables et remplaçables.
+Chaque module garde la signature de son auteur : `m1_placement.solve(sites, zones, budget, params)`,
+`m2_spectrum.solve(params, data, m1_result)`, `m3_backhaul.solve(params, data)`,
+`m4_rerouting.solve(params, data)` / `solve_with_failure(params, data)`. Aucun module ne lit de fichier
+ni n'affiche quoi que ce soit : toute l'adaptation se fait dans `pipeline.py`.
+
+| Transmission | Clés |
+|---|---|
+| M1 → M2 | `periods`, `open_sites[t]`, `covered_zones[t]`, `coverage[(k, z)]`, `params.radius_km` |
+| M2 → M3 | `load[(site, t)]` (Mbps) ; M3 reçoit aussi `open_sites` et `periods` de M1 |
+| M3 → M4 | pour la période choisie (dernière par défaut) : `loads = {site: load[(site, t)]}`, `upgrades = {(i, j): 1}` (liens améliorés), `utilization = {(i, j): max des deux sens}` |
 
 ---
 
 ## 3. Hypothèses de modélisation
 
 - **Un seul fournisseur, une seule technologie, un déploiement court** : tous les sites ont le **même rayon de couverture** $R$ (en km), saisi par l'utilisateur. Les sites diffèrent par leurs coûts, pas par leur portée.
-- **Coûts propres à chaque site** : le coût de construction $f_k$ dépend du terrain, du prix du terrain, de l'accès et du raccordement ; le coût d'exploitation $o_k$ dépend du loyer, de l'énergie et de la maintenance. Ce sont des hypothèses, documentées dans `assumptions.md`.
+- **Coûts propres à chaque site** : le coût de construction $f_k$ dépend du terrain, du prix du terrain, de l'accès et du raccordement ; le coût d'exploitation $o_k$ dépend du loyer, de l'énergie et de la maintenance. Ce sont des hypothèses (voir section 3.1 et section 7).
 - **Couverture binaire** : une zone est couverte ou non (pas de modèle de qualité de signal).
 - **Revenu forfaitaire** : $\rho$ identique pour tous les habitants, par période.
 - **Une période = un an**, donc $\rho$ est un revenu annuel par personne.
 - **Physique radio simplifiée** : pas d'interférences, efficacité spectrale fonction de la distance seulement.
+
+
+### 3.1 Hypothèses d'intégration et d'interface
+
+Choix faits lors de l'intégration (les modèles mathématiques de M1 à M4 ne sont pas modifiés) :
+
+- **Paramètres de base** : `data/params.json` est la source unique des valeurs par défaut de l'interface ; priorité *widget > params.json > DEFAULT_PARAMS du module*. La base de l'interface utilise $\rho = 600$ TND (valeurs historiques de `app.py`) ; la non-régression de M1 (profit 13 630 000) est vérifiée avec $\rho = 120$.
+- **δ par période** : une valeur par période du budget. Si `params.json` en contient un nombre différent, la liste est ajustée (dernière valeur répétée ou liste tronquée) et un avertissement s'affiche.
+- **Périodes** : le budget est trié par période à la lecture ; les périodes entières (1, 2, 3) restent des entiers, sinon du texte. Un mélange nombres/textes est refusé.
+- **Nœud cœur** : un seul identifiant (`m3.core`, réglable dans la barre latérale) sert à M3 et à M4. Sa position sur les cartes vient de `network.core_lat/core_lon` de `params.json`, ou à défaut du centroïde des sites.
+- **Liens** : M3 traite les liens comme orientés dans le sens de `links.csv` (modèle d'origine) ; M4 les traite comme non orientés. L'utilisation transmise à M4 est le maximum des deux sens.
+- **Charges transmises à M4** : la charge M2 du site à la période choisie (trafic servi), sans retrancher l'éventuel trafic perdu au backhaul par M3. Sans panne configurée, le cas « après » est identique au réseau sain.
+- **Scénarios de panne de démonstration** (`data/m4_scenarios.json`) : la clé `upgrades` n'est utilisée que par `scripts/demo_m4.py` ; dans la chaîne intégrée, les améliorations viennent de M3.
+- **Scénarios** : relatifs aux paramètres courants de l'interface (clé `scale`, ex. `{"m1.rho": 0.67}`) ; la panne choisie dans l'onglet M4 n'est pas appliquée aux scénarios (seule la clé `m4` d'un scénario en définit une). `remove_sites` retire aussi les liens touchant ces sites. La limite de temps de M1 est plafonnée à 10 s pendant les scénarios. Une étape en échec est notée dans le tableau et le scénario suivant est lancé.
+- **Résultats obsolètes** : chaque résultat garde une empreinte des paramètres (de son étape et de l'amont) et des données ; l'interface affiche un avertissement si elles ont changé. Si les **données** changent (autre fichier, case « données d'exemple »), tous les résultats sont effacés plutôt que signalés, pour ne jamais afficher un résultat calculé sur d'autres sites ou zones.
+- **Prix du MHz** (`sites.prix_mhz`, déjà présent dans les données d'exemple : 2 500 à 4 000 TND par MHz et par période) : coût total du spectre ≈ 1 M TND, soit ~1 % du profit de M1 avec $\rho = 600$ : significatif dans M2, sans dominer le profit.
+- **Journal Gurobi** : M1 n'affiche plus le journal du solveur (clé `verbose` optionnelle), comme M2 à M4.
+- **Diagnostic d'infaisabilité de M1** : `m1_placement.max_coverage(...)` est un modèle séparé (même budget et même rayon, sans obligation, maximise la population couverte à la fin) ; le modèle principal n'est pas modifié.
+- **Interface** : textes en français ; les libellés internes des composants Streamlit (« Upload », « 200MB per file ») ne sont pas traduisibles. Les noms de colonnes des tables brutes (`to_frames` de M2) restent ceux du module.
+- **Environnement testé** : Python 3.12 (Python 3.14 n'était pas disponible sur la machine de développement), gurobipy 14.0.0, streamlit 1.68.0.
 
 ---
 
@@ -281,6 +327,8 @@ $$\text{s.c.} \quad \sum_{j} w_{ij} - \sum_{j} w_{ji} = \begin{cases} 1 & i = s 
 
 **Lien avec le reste :** les nœuds à protéger en priorité sont ceux dont les liens ont été signalés comme critiques par M3, et le coût d'un arc peut dépendre de sa charge.
 
+Le module implémenté (`modules/m4_rerouting.py`) généralise ce plus court chemin à tous les sites ouverts à la fois (un chemin non fractionnable par site, capacités partagées, délestage pénalisé, limite de sauts) : modèle complet dans [docs/M4_reroutage.md](docs/M4_reroutage.md).
+
 ---
 
 ## 5. Comment les modules sont liés
@@ -319,19 +367,36 @@ La chaîne est séquentielle, et chaque transmission est un simple objet Python 
 Les données sont un mélange d'ancrages réels et de valeurs synthétiques :
 
 - **Réel :** coordonnées de villes ou de quartiers (OpenStreetMap), population par gouvernorat (INS) pour pondérer les zones.
-- **Synthétique :** coûts par site, capacités des liens, efficacités spectrales, demande par habitant, générés par un script avec graine fixe (`generate_data.py`) pour la reproductibilité+possibilité d'importer vos fichiers de données. Les coûts utilisent un coût de base multiplié par un facteur propre au site (terrain, loyer, accès).
-- **Hypothèses :** chaque valeur est listée dans `assumptions.md` avec la manière dont elle a été estimée.
+- **Synthétique :** coûts par site, capacités des liens, efficacités spectrales, demande par habitant, saisis à la main pour la petite instance de `data/` ; vous pouvez importer vos propres fichiers dans l'onglet « Données ». Les coûts utilisent un coût de base multiplié par un facteur propre au site (terrain, loyer, accès).
+- **Hypothèses :** les choix d'intégration sont listés en section 3.1.
 
-Fichiers par instance :
+Fichiers (CSV ou Excel `.xlsx`, détecté par l'extension ; dossier `data/` ou import dans l'onglet « Données ») :
 
-```
-sites.csv        id, name, lat, lon, prix_construction, prix_operation, prix_mhz
-zones.csv        id, name, lat, lon, population
-links.csv        origine, destination, capacite, capacite_amelioration, cout_unitaire, cout_amelioration
-budget.xlsx      period, budget
-bands.csv        id, frequence_mhz, largeur_totale, largeur_max_site, eta_max, portee_rel, coef_prix
-spectrum.csv     bande, period, largeur_totale   (optionnel : largeur de chaque bande par période)
-scenarios.json   surcharges de paramètres nommées
+| Fichier | Obligatoire | Colonnes | Contrôles |
+|---|---|---|---|
+| `sites.csv` | oui (M1) | `id`, `lat`, `lon`, `prix_construction`, `prix_operation`, [`prix_mhz` pour M2], [`name`] | identifiants uniques, nombres, coûts ≥ 0 |
+| `zones.csv` | oui (M1) | `id`, `lat`, `lon`, `population`, [`name`] | identifiants uniques, population ≥ 0 |
+| `budget.xlsx` | oui (M1) | `period`, `budget` | périodes uniques et triables, budget ≥ 0 |
+| `bands.csv` | pour M2 | `id`, `largeur_totale`, `largeur_max_site`, `eta_max`, `portee_rel`, `coef_prix`, [`frequence_mhz`] | `portee_rel`, `eta_max` > 0 ; au moins une bande de portée 1 |
+| `spectrum.csv` | non | `bande`, `period`, `largeur_totale` | bandes connues de `bands.csv` |
+| `links.csv` | pour M3/M4 | `origine`, `destination`, `capacite`, `capacite_amelioration`, `cout_unitaire`, `cout_amelioration` | valeurs ≥ 0, le nœud cœur figure dans un lien, les autres nœuds existent dans `sites.csv` |
+| `params.json` | non | sections `m1`, `m2`, `m3`, `m4`, `network` | fusion avec les valeurs par défaut des modules |
+| `scenarios.json` | non | un objet par scénario (voir section 8) | |
+| `m4_scenarios.json` | non | `failed_links`, `failed_nodes`, [`max_hops`] par scénario | |
+
+Toute erreur est un message en français qui nomme le fichier et la colonne (colonne manquante, cellule non numérique avec son numéro de ligne, valeur négative, doublon, table vide…). Un fichier optionnel absent ou invalide désactive seulement l'onglet concerné.
+
+`params.json` par défaut :
+
+```json
+{
+  "m1": {"rho": 600.0, "radius_km": 5.0, "min_cov": 0.9, "time_limit": 20},
+  "m2": {"delta": [0.003, 0.004, 0.005], "eta_edge": 0.3, "penalty": 100000, "max_unserved_share": 1.0, "fairness_weight": 0.0},
+  "m3": {"core": "CORE", "penalty": 1000000, "critical_threshold": 0.8},
+  "m4": {"failed_links": [], "failed_nodes": [], "penalty": 1000000, "beta": 1.0, "max_hops": null,
+         "critical_threshold": 0.8, "critical_priority": 2.0, "time_limit": 20},
+  "network": {"core": "CORE", "core_lat": null, "core_lon": null}
+}
 ```
 
 Correspondance colonnes / paramètres du modèle :
@@ -352,7 +417,7 @@ Paramètres saisis dans l'interface : revenu annuel par personne $\rho$, rayon d
 
 Les coordonnées étant de simples colonnes `lat` et `lon`, la carte fonctionne pour n'importe quel endroit du monde : elle se centre sur les points chargés.
 
-Deux instances : `small/` (5 sites, résoluble à la main pour valider Gurobi) et `main/` (environ 12 sites, 30 zones, 3 périodes).
+Instance fournie : `data/` (4 sites candidats, 9 zones, 3 périodes, 3 bandes, 8 liens de backhaul). Les petites instances calculables à la main sont construites directement dans `tests/test_m2.py`.
 
 **Vérifications du générateur :**
 - Le budget cumulé permet d'atteindre la couverture exigée avec un ensemble de sites réalisable, sinon M1 est infaisable.
@@ -381,97 +446,91 @@ Pour chaque scénario, l'application stocke les KPI et les affiche côte à côt
 
 ### 8.1 Mise en œuvre (`scenarios.py`)
 
-Les scénarios sont définis dans `data/scenarios.json`. Clés possibles (toutes optionnelles) :
+Les scénarios sont définis dans `data/scenarios.json` (ou importés). Clés possibles (toutes optionnelles) :
 
 | Clé | Effet | Exemple |
 |---|---|---|
-| `m1`, `m2` | surcharge des paramètres d'un module | `"m2": {"fairness_weight": 1e7}` |
+| `m1` … `m4` | surcharge absolue des paramètres d'un module | `"m2": {"fairness_weight": 1e7}`, `"m4": {"failed_links": [["S4", "CORE"]]}` |
+| `scale` | multiplie un paramètre de la base (scénario relatif) | `{"m1.rho": 0.67}` |
 | `delta_factor` | multiplie la demande par habitant $\delta_t$ | `1.3` |
-| `multiply` | multiplie une colonne de données (`table.colonne`) ou le budget | `{"sites.prix_mhz": 1.25}`, `{"budget": 0.8}` |
-| `remove_sites` | retire des sites candidats (panne) | `["S4"]` |
+| `multiply` | multiplie une colonne (`table.colonne` sur sites, zones, bands, spectrum, links) ou le budget | `{"links.capacite": 0.35}`, `{"budget": 0.8}` |
+| `remove_sites` | retire des sites candidats et leurs liens | `["S4"]` |
 | `drop_bands` | retire des bandes de fréquences | `["B3500"]` |
 
-```bash
-python scenarios.py     # tableau comparatif + sensibilité au spectre, écrits dans results/scenarios.xlsx
-```
+Dans l'interface (onglet « Scénarios ») : choix des scénarios, barre de progression, tableau comparatif (KPI de M1 à M4), graphique d'un indicateur au choix (base en orange), détail d'un scénario (carte M1 et KPI), sensibilité au spectre (courbes du trafic non servi et des prix fantômes en fonction de la largeur des bandes, demande de base et +30 %), export Excel.
 
-En Python : `table, details = scenarios.run_scenarios()` (une ligne de KPI par scénario) et `scenarios.spectrum_sensitivity(factors)` (prix fantôme et trafic perdu en fonction de la largeur de spectre).
+En Python : `table, details = scenarios.run_scenarios(scenarios, data, params)` et `scenarios.spectrum_sensitivity(factors, data, scenario, params)`.
 
-### 8.2 Résultats sur les données actuelles (M1 + M2)
+### 8.2 Résultats sur les données d'exemple (base : $\rho = 600$)
 
-| Scénario | M1 | Part servie | Pire zone | Coût spectre | Lecture |
-|---|---|---|---|---|---|
-| Base | S4 / S2 / S1 | 99,1 % | 9 % | 986 780 | bandes 1800 et 3500 saturées à $t=3$ |
-| Demande +30 % | idem | 87,3 % | 88 % | 1 125 054 | la zone Z8, hors de portée de la 3500, est sacrifiée |
-| Demande +30 % + équité | idem | 86,4 % | 30 % | 1 143 128 | ~9 Mbps perdus en plus, mais plus aucune zone abandonnée |
-| Demande +30 % + service min. 60 % | idem | 86,6 % | 40 % | 1 135 916 | contrainte stricte, entre les deux |
-| Spectre −20 % | idem | 89,8 % | 84 % | 901 207 | moins de spectre acheté, beaucoup plus de trafic perdu |
-| Sans bande 3500 | idem | 52,2 % | 100 % | 870 000 | la 3500 porte l'essentiel du trafic |
-| Prix du spectre +25 % | idem | 99,1 % | 9 % | 1 233 475 | même allocation, coût +25 % : la pénalité $M$ domine |
-| Revenu 80 au lieu de 120 | idem | 99,1 % | 9 % | 986 780 | profit M1 divisé par ~2, plan inchangé (obligation de licence) |
-| Panne du site S4 | infaisable | | | | sans S4, impossible d'atteindre 90 % de couverture |
-| Budget −20 % | infaisable | | | | un seul site par an ne suffit plus pour la couverture exigée |
+| Scénario | M1 | Part servie M2 | Pire zone | Coût spectre | Coût M3 | Liens améliorés | Service M4 | Lecture |
+|---|---|---|---|---|---|---|---|---|
+| Base | S4 / S2 / S1, profit 93,3 M | 99,1 % | 8,7 % | 986 780 | 1 518 | 0 | 100 % | bandes 1800 et 3500 saturées à $t=3$ |
+| Demande +30 % | idem | 87,3 % | 87,6 % | 1 125 054 | 1 742 | 0 | 100 % | la zone Z8, hors de portée de la 3500, est sacrifiée |
+| Demande +30 % + équité | idem | 86,4 % | 29,8 % | 1 143 128 | 1 714 | 0 | 100 % | un peu plus de trafic perdu, mais plus de zone abandonnée |
+| Demande +30 % + service min. 60 % | idem | 86,6 % | 40 % | 1 135 916 | 1 727 | 0 | 100 % | contrainte stricte, entre les deux |
+| Spectre −20 % | idem | 89,8 % | 83,9 % | 901 207 | 1 380 | 0 | 100 % | moins de spectre acheté, beaucoup plus de trafic perdu |
+| Sans bande 3500 | idem | 52,2 % | 100 % | 870 000 | 812 | 0 | 100 % | la 3500 porte l'essentiel du trafic |
+| Prix du spectre +25 % | idem | 99,1 % | 8,7 % | 1 233 475 | 1 518 | 0 | 100 % | même allocation : la pénalité $M$ domine |
+| Revenu ×0,67 | profit 60,4 M | 99,1 % | 8,7 % | 986 780 | 1 518 | 0 | 100 % | plan inchangé (obligation de licence) |
+| Panne du site S4 | infaisable | | | | | | | sans S4, 90 % de couverture impossible |
+| Budget −20 % | infaisable | | | | | | | un seul site par an ne suffit plus |
+| Coût backhaul +25 % | idem | 99,1 % | 8,7 % | 986 780 | 1 898 | 0 | 100 % | coût M3 +25 %, routage identique |
+| Capacité des liens −65 % | idem | 99,1 % | 8,7 % | 986 780 | 501 520 | 1 | 67 % | M3 améliore S4→CORE ; M4, sans fractionnement, ne peut plus tout router même sans panne |
+| Panne du lien S4–CORE | idem | 99,1 % | 8,7 % | 986 780 | 1 518 | 0 | 100 % | S4 repasse par S3, S1 se reroute : 2 sites impactés, rien de perdu |
 
-**Sensibilité au spectre (période 3, demande de base) :** tant que le spectre est inférieur à la dotation actuelle, chaque MHz retiré fait perdre environ 3,7 Mbps (prix fantômes de 100 000 à 200 000 par MHz). Au-delà de +10 %, le prix fantôme tombe à 0 et il reste 6,1 Mbps non servis : le goulot n'est plus la largeur des bandes mais la limite par site $w^{\max}_b$ du site S4. La solution est alors un site de plus (M1), pas plus de spectre.
+**Sensibilité au spectre (période 3, demande de base) :** tant que le spectre est inférieur à la dotation actuelle, chaque MHz retiré fait perdre du trafic (prix fantômes de 100 000 à 200 000 TND par MHz). Au-delà de +10 %, le prix fantôme tombe à 0 et il reste 6,1 Mbps non servis : le goulot n'est plus la largeur des bandes mais la limite par site $w^{\max}_b$. La solution est alors un site de plus (M1), pas plus de spectre.
+
+**Lecture M3/M4 :** M3 fractionne librement les flots alors que M4 impose un chemin unique par site. Quand les capacités sont serrées (scénario −65 %), un routage réalisable pour M3 ne l'est plus pour M4 : c'est l'intérêt de chaîner les deux modèles.
 
 ---
-
 
 ## 9. Arborescence du projet
 
 ```
-telecom-or-suite/
+telecom-rollout-optimizer/
 ├── README.md
 ├── requirements.txt
-├── app.py                  # application Streamlit, onglets
-├── generate_data.py        # générateur avec graine + vérifications de faisabilité
-├── loader.py               # lecteurs CSV / Excel / JSON + validation des colonnes
-├── pipeline.py             # chargement des données, M1 -> M2 -> M3 -> M4
-├── scenarios.py            # scénarios (data/scenarios.json), KPI comparés, sensibilité
-├── tests/
-│   └── test_m2.py          # tests unitaires de M2 (solutions calculées à la main)
+├── pytest.ini
+├── .streamlit/config.toml    # thème (couleur principale #2a9d8f)
+├── app.py                    # page Streamlit : état de session, bandeau de KPI, onglets
+├── tabs/                     # un fichier par onglet, chacun expose render(state)
+│   ├── data.py  m1.py  m2.py  m3.py  m4.py  scenarios.py
+│   ├── sidebar.py            # paramètres de tous les modules, « Lancer toute la chaîne », export global
+│   └── common.py             # formats TND / %, statuts Gurobi en français, résolution protégée
+├── ui_maps.py                # cartes Folium (M1, M2, réseau M3, pannes M4)
+├── ui_charts.py              # graphiques Plotly (fonctions pures)
+├── export.py                 # tables de résultats et export Excel
+├── loader.py                 # lecture CSV / Excel / JSON + validation en français
+├── pipeline.py               # M1 -> M2 -> M3 -> M4, statuts, empreintes
+├── scenarios.py              # scénarios, KPI comparés, sensibilité au spectre
+├── utils.py                  # haversine, matrice des distances
 ├── modules/
-│   ├── geo.py              # distances haversine, matrice de couverture
-│   ├── m1_placement.py     # PLNE
-│   ├── m2_spectrum.py      # PL
-│   ├── m3_backhaul.py      # PLM
-│   └── m4_rerouting.py     # PLNE
-├── data/
-│   ├── small/
-│   ├── main/
-│   └── assumptions.md
-└── report/
-    └── rapport.pdf
+│   ├── m1_placement.py       # PLNE (+ diagnostic max_coverage)
+│   ├── m2_spectrum.py        # PL
+│   ├── m3_backhaul.py        # PLM
+│   └── m4_rerouting.py       # PLNE
+├── scripts/demo_m4.py        # démonstration autonome de M4
+├── docs/M4_reroutage.md
+├── data/                     # sites, zones, budget, bandes, spectre, liens, params.json, scénarios
+└── tests/                    # pytest : loader, pipeline, scénarios, export, interface (AppTest), M2
 ```
 
-### État actuel et exécution
-
-Faits : `modules/geo.py`, `modules/m1_placement.py`, `modules/m2_spectrum.py` et un `pipeline.py` minimal (chargement des données de `data/`, puis M1 -> M2).
+### Tests
 
 ```bash
-python -m venv .venv
-.venv\Scripts\activate          # Windows (Linux/macOS : source .venv/bin/activate)
-pip install gurobipy pandas numpy openpyxl
-python pipeline.py
+python -m pytest              # tout
+python -m pytest tests/test_app.py -v      # interface seulement (AppTest, sans navigateur)
 ```
 
-Tests (M2 sur des instances calculables à la main, puis non-régression sur `data/`) :
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-`tests/test_m2.py` vérifie notamment : la largeur allouée ($10 / 5 = 2$ MHz), le prix fantôme exact de $W$ ($5 \times 10^5 - 100 = 499\,900$), le choix de bande selon la portée et le prix, l'égalisation des parts non servies par le terme d'équité ($u = 1 - 2/8{,}667 = 0{,}769$), l'infaisabilité de $\gamma$ trop strict, et la cohérence des tables `to_frames`.
-
-Chaque module s'appelle aussi seul : `m1_placement.solve(params, data)` puis `m2_spectrum.solve(params, data, resultat_m1)`, où `data = pipeline.load_data()`. Les paramètres absents prennent les valeurs de `DEFAULT_PARAMS`.
-
-Pour l'interface et l'export de M2 :
-
-```python
-from modules import m2_spectrum
-tables = m2_spectrum.to_frames(res["m2"], data)        # dict de DataFrames ({} si non optimal)
-m2_spectrum.export_excel(tables, "resultats_m2.xlsx")  # ou un io.BytesIO pour st.download_button
-```
+| Fichier | Vérifie |
+|---|---|
+| `tests/test_loader.py` | chaque lecteur sur des fichiers importés (`io.BytesIO` muni d'un `.name`, CSV et Excel) et tous les messages d'erreur (colonne manquante, table vide, valeur non numérique, négative, doublon, période non triable, δ de mauvaise longueur, JSON invalide, liens incohérents) |
+| `tests/test_pipeline.py` | chaîne complète « ok » sur `data/`, cohérence des transmissions M1→M2→M3→M4, non-régression M1 ($\rho = 120$ : profit 13 630 000, S4/S2/S1, couverture 91,7 %), arrêt à la première étape en échec, empreintes « obsolète » |
+| `tests/test_scenarios.py` | scénarios de bout en bout, `scale`, `delta_factor`, `multiply` sur les liens, scénario mal formé sans plantage, sensibilité |
+| `tests/test_export.py` | feuilles du classeur global |
+| `tests/test_app.py` | clic sur chaque bouton dans l'ordre, changement de widgets puis rerun, panne personnalisée, cas infaisables expliqués en français |
+| `tests/test_m2.py` | M2 sur des instances calculables à la main |
 
 ---
 

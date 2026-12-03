@@ -1,7 +1,7 @@
 """Démo autonome du Module 4 (reroutage après panne, PLNE).
 
-En attendant que M2 et M3 soient branchés dans pipeline.py, ce script fabrique
-leurs sorties de façon simple :
+Ce script fabrique les sorties de M2/M3 de façon simple (pour la chaîne complète,
+voir pipeline.py et l'onglet « M4 – Panne » de l'application) :
   - charges L_k (M2)      : chaque zone à portée est servie par le site le plus proche,
                             L_k = sum(p_z) * delta   (Mbps)
   - utilisation des liens (M3) : routage en étoile, chaque site envoie sa charge
@@ -9,28 +9,27 @@ leurs sorties de façon simple :
 Quand M2/M3 existent, il suffit de passer leurs vraies sorties à `m4.solve`.
 
 Usage :
-    python m4_plne.py                         # tous les scénarios de data/m4_scenarios.json
-    python m4_plne.py --scenario panne_site_S3
-    python m4_plne.py --delta 0.012 --upgrade S2-S4
+    python scripts/demo_m4.py                         # tous les scénarios de data/m4_scenarios.json
+    python scripts/demo_m4.py --scenario panne_site_S3
+    python scripts/demo_m4.py --delta 0.012 --upgrade S2-S4
 """
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
-from modules import m4_rerouting as m4
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:          # permet `python scripts/demo_m4.py` depuis la racine
+    sys.path.insert(0, str(ROOT))
 
-DATA = Path(__file__).parent / "data"
-OUT = Path(__file__).parent / "output"
+from modules import m4_rerouting as m4  # noqa: E402
+from utils import dist_km               # noqa: E402
 
-
-def dist_km(lat1, lon1, lat2, lon2):
-    lat1, lon1, lat2, lon2 = map(np.radians, (lat1, lon1, lat2, lon2))
-    h = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
-    return 6371 * 2 * np.arcsin(np.sqrt(h))
+DATA = ROOT / "data"
+OUT = ROOT / "results"
 
 
 def stand_in_loads(sites, zones, radius_km, delta):
@@ -45,6 +44,8 @@ def stand_in_loads(sites, zones, radius_km, delta):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")   # accents corrects dans la console Windows
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", help="nom d'un scénario de m4_scenarios.json (défaut : tous)")
     ap.add_argument("--radius", type=float, default=5.0, help="rayon de couverture R (km)")
