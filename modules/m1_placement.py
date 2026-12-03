@@ -47,6 +47,10 @@ def solve(sites, zones, budget, params):          #parametre input: prix par hab
     covered_pop = {period: sum(population[zone] for zone in zone_ids
                                if is_covered[zone, period].X > 0.5)
                    for period in period_ids}
+    periods = sorted(period_ids)
+    # Get the list of open sites and covered zones for each period
+    open_sites = {t: [s for s in site_ids if is_open[s, t].X > 0.5] for t in periods}
+    covered_zones = {t: [z for z in zone_ids if is_covered[z, t].X > 0.5] for t in periods}
     return {
         "status": "ok",
         "gurobi_status": int(m.Status),
@@ -58,5 +62,8 @@ def solve(sites, zones, budget, params):          #parametre input: prix par hab
         "coverage": covers,
         "covered_pop": covered_pop,
         "coverage_ratio": covered_pop[period_ids[-1]] / population.sum(),
+        "periods": periods,
+        "open_sites": open_sites,
+        "covered_zones": covered_zones,
     }
     
