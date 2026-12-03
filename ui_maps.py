@@ -9,7 +9,25 @@ class HidePrefix(MacroElement):
         {% endmacro %}
     """)
 PALETTE = ["#2a9d8f", "#e9c46a", "#e76f51", "#8e44ad", "#3498db"]
+def _dot(color, label):
+    return (f'<div><span style="display:inline-block;width:12px;height:12px;'
+            f'border-radius:50%;background:{color};margin-right:6px;"></span>{label}</div>')
 
+def add_legend(m, periods=None):
+    if periods:   # solved map
+        rows = [_dot(PALETTE[i % len(PALETTE)], f"Built in period {p} (circle = coverage)")
+                for i, p in enumerate(periods)]
+        rows += [_dot("gray", "Site not built"),
+                 _dot("green", "Zone covered (final period)"),
+                 _dot("red", "Zone not covered")]
+    else:         # preview map
+        rows = [_dot("gray", "Candidate site"), _dot("#3388ff", "Demand zone")]
+
+    html = ('<div style="position:fixed; bottom:20px; left:20px; z-index:9999; '
+            'background:white; color:#222; padding:8px 12px; border-radius:6px; '
+            'box-shadow:0 1px 4px rgba(0,0,0,.4); font-size:13px;">'
+            + "".join(rows) + "</div>")
+    m.get_root().html.add_child(folium.Element(html))
 def build_map(sites, zones, radius_km, result=None):
     built_in, final = {}, None
     if result:
@@ -49,4 +67,5 @@ def build_map(sites, zones, radius_km, result=None):
                       icon=folium.Icon(color="blue" if site in built_in else "gray")).add_to(m)
 
     m.add_child(HidePrefix())
+    add_legend(m, periods if result else None)
     return m

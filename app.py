@@ -8,12 +8,12 @@ st.title("Telecom OR Suite")
 
 # --- sidebar params ---
 with st.sidebar:
-    rho       = st.number_input("ρ (revenue/person/period)", value=120.0, min_value=0.0)
-    radius_km = st.number_input("Coverage radius (km)",     value=5.0,   min_value=0.1)
+    rho       = st.number_input("ρ (revenue/personne/période) (TND)", value=600.0, min_value=0.0)
+    radius_km = st.number_input("rayon de couverture (km)",     value=5.0,   min_value=0.1)
     min_cov   = st.slider("Min coverage share (final period)", 0.0, 1.0, 0.9, 0.01)
 
 # --- data source ---
-use_sample = st.checkbox("Use sample data (data/ folder)", value=True)
+use_sample = st.checkbox("Use sample data (data/ folder)", value=False)
 sites_file  = st.file_uploader("Sites",  type=["csv", "xlsx"])
 zones_file  = st.file_uploader("Zones",  type=["csv", "xlsx"])
 budget_file = st.file_uploader("Budget", type=["csv", "xlsx"])
