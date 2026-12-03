@@ -1,0 +1,9 @@
+{
+  "base": {"failed_links": [], "failed_nodes": []},
+  "panne_lien_S4_CORE": {"failed_links": [["S4", "CORE"]]},
+  "panne_S4_CORE_avec_ameliorations": {"failed_links": [["S4", "CORE"]], "upgrades": [["S3", "S4"], ["S3", "CORE"]]},
+  "panne_lien_S2_CORE": {"failed_links": [["S2", "CORE"]]},
+  "double_panne_S2_S4": {"failed_links": [["S2", "CORE"], ["S4", "CORE"]]},
+  "panne_site_S3": {"failed_nodes": ["S3"]},
+  "panne_S2_CORE_latence_2_sauts": {"failed_links": [["S2", "CORE"]], "max_hops": 2}
+}

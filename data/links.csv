@@ -1,0 +1,9 @@
+origine,destination,capacite,capacite_amelioration,cout_unitaire,cout_amelioration
+S1,CORE,300,200,2.0,400000
+S2,CORE,350,200,2.5,450000
+S3,CORE,250,150,1.5,350000
+S4,CORE,400,200,2.0,500000
+S1,S2,200,150,1.0,250000
+S3,S4,250,150,1.2,250000
+S1,S3,300,150,1.0,200000
+S2,S4,350,150,1.1,300000
