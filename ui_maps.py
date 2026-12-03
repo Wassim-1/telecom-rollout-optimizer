@@ -15,13 +15,13 @@ def _dot(color, label):
 
 def add_legend(m, periods=None):
     if periods:   # solved map
-        rows = [_dot(PALETTE[i % len(PALETTE)], f"Built in period {p} (circle = coverage)")
+        rows = [_dot(PALETTE[i % len(PALETTE)], f"Built in period {p}")
                 for i, p in enumerate(periods)]
-        rows += [_dot("gray", "Site not built"),
-                 _dot("green", "Zone covered (final period)"),
-                 _dot("red", "Zone not covered")]
+        rows += [_dot("gray", "Site non construit"),
+                 _dot("green", "Zone couverte"),
+                 _dot("red", "Zone non couverte")]
     else:         # preview map
-        rows = [_dot("gray", "Candidate site"), _dot("#3388ff", "Demand zone")]
+        rows = [_dot("gray", "Site candidat"), _dot("#3388ff", "Zone de demande")]
 
     html = ('<div style="position:fixed; bottom:20px; left:20px; z-index:9999; '
             'background:white; color:#222; padding:8px 12px; border-radius:6px; '
@@ -69,3 +69,4 @@ def build_map(sites, zones, radius_km, result=None):
     m.add_child(HidePrefix())
     add_legend(m, periods if result else None)
     return m
+    

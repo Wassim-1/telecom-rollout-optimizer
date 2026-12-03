@@ -65,5 +65,6 @@ def solve(sites, zones, budget, params):          #parametre input: prix par hab
         "periods": periods,
         "open_sites": open_sites,
         "covered_zones": covered_zones,
+        "params": params
     }
     
